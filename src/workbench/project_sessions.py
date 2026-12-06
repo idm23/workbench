@@ -22,6 +22,7 @@ import json
 import logging
 import socket
 import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -94,7 +95,7 @@ def read_spec(project_id: int) -> SessionSpec | None:
         return None
 
 
-def write_specs(specs: dict[int, SessionSpec]) -> None:
+def write_specs(specs: Mapping[int, SessionSpec]) -> None:
     """Replace the directory's contents with exactly these specs."""
     directory = project_sessions_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -107,7 +108,7 @@ def write_specs(specs: dict[int, SessionSpec]) -> None:
         staged.replace(spec_path(project_id))
 
 
-def main(argv: list[str]) -> int:
+def main(argv: Sequence[str]) -> int:
     configure_console_logging()
     if argv != ["write"]:
         sys.stderr.write("usage: python -m workbench.project_sessions write\n")

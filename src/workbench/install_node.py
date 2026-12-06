@@ -96,6 +96,7 @@ from workbench.install import (
     warn,
     write_privileged,
 )
+from workbench.jsontypes import JsonObject
 from workbench.logs import BOLD, RED, configure_console_logging, paint
 
 logger = logging.getLogger(__name__)
@@ -1005,7 +1006,7 @@ def install_sunshine() -> bool:
 #: `cmd` is Sunshine's own convention for "stream whatever is already on
 #: screen" rather than launching something new, which is exactly this render
 #: surface's whole job.
-def _sunshine_apps_json() -> dict:
+def _sunshine_apps_json() -> JsonObject:
     return {
         "env": {},
         "apps": [

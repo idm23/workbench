@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from workbench.agents.registry import UnknownBackend, available_backends, get_backend
 from workbench.config import claude_login_names, default_agent_backend, max_concurrent_runs
 from workbench.database.models import Project, Run, RunEventKind, RunPhase, RunStatus, Task
-from workbench.runs.executors import Started, UnknownExecutor, get_executor
+from workbench.runs.executors import Executor, Started, UnknownExecutor, get_executor
 from workbench.runs.rate_limits import exhausted_windows
 from workbench.runs.store import (
     append_event,
@@ -510,7 +510,7 @@ def start_conversation(
     return _launch(db, run, executor)
 
 
-def _handle_for(implementation, run_id: int) -> str:
+def _handle_for(implementation: Executor, run_id: int) -> str:
     """The handle a run will have, where that is knowable in advance.
 
     A systemd unit's name is derived from the run id, so it can be written

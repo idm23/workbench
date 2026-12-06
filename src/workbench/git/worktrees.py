@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,7 +73,7 @@ _TOKEN_HELPER = (
 
 
 def network_environment(
-    owner: str | None = None, base: dict[str, str] | None = None
+    owner: str | None = None, base: Mapping[str, str] | None = None
 ) -> dict[str, str]:
     """The environment for a git command that talks to GitHub.
 
@@ -107,7 +108,7 @@ def network_environment(
 
 
 def _run_git(
-    args: list[str],
+    args: Sequence[str],
     cwd: Path | None = None,
     *,
     network: bool = False,

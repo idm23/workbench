@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from workbench.jsontypes import JsonObject, JsonValue, json_list, json_object, json_str
+
 logger = logging.getLogger(__name__)
 
 #: The tag a machine joined by an install advertises. It must be listed under
@@ -178,24 +180,24 @@ def read_status(socket: Path | None = None) -> TailnetStatus | str:
     return parse_status(document)
 
 
-def parse_status(document: dict) -> TailnetStatus:
-    me = document.get("Self") or {}
-    tailnet = (document.get("CurrentTailnet") or {}).get("Name")
+def parse_status(document: JsonObject) -> TailnetStatus:
+    me = json_object(document.get("Self"))
+    tailnet = json_object(document.get("CurrentTailnet")).get("Name")
     peers = {
-        str(peer.get("HostName", "")): bool(peer.get("Online"))
-        for peer in (document.get("Peer") or {}).values()
+        json_str(peer.get("HostName")): bool(peer.get("Online"))
+        for peer in map(json_object, json_object(document.get("Peer")).values())
     }
     return TailnetStatus(
-        backend_state=str(document.get("BackendState", "")),
-        hostname=str(me.get("HostName", "")),
-        tailnet=tailnet,
-        tags=tuple(me.get("Tags") or ()),
+        backend_state=json_str(document.get("BackendState")),
+        hostname=json_str(me.get("HostName")),
+        tailnet=tailnet if isinstance(tailnet, str) else None,
+        tags=tuple(json_str(tag) for tag in json_list(me.get("Tags"))),
         key_expiry=_parse_time(me.get("KeyExpiry")),
         peers=peers,
     )
 
 
-def _parse_time(raw: object) -> datetime | None:
+def _parse_time(raw: JsonValue) -> datetime | None:
     if not isinstance(raw, str) or not raw or raw.startswith("0001-"):
         return None
     try:

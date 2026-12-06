@@ -20,6 +20,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from workbench.database.models import Run, RunEvent, RunEventKind
+from workbench.jsontypes import JsonObject, json_number
 
 logger = logging.getLogger(__name__)
 
@@ -163,15 +164,15 @@ class RateLimitReading:
         return age.total_seconds() > MAX_AGE_HOURS * 3600
 
 
-def _reading(payload: dict, observed_at: datetime) -> RateLimitReading | None:
+def _reading(payload: JsonObject, observed_at: datetime) -> RateLimitReading | None:
     limit = payload.get("rate_limit")
     if not isinstance(limit, dict) or not limit.get("type"):
         return None
     return RateLimitReading(
         window=str(limit["type"]),
         status=str(limit.get("status", "allowed")),
-        utilization=limit.get("utilization"),
-        resets_at=_timestamp(limit.get("resets_at")),
+        utilization=json_number(limit.get("utilization")),
+        resets_at=_timestamp(json_number(limit.get("resets_at"))),
         observed_at=observed_at,
     )
 

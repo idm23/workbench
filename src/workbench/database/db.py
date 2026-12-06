@@ -5,12 +5,16 @@ from contextlib import contextmanager
 from functools import cache
 
 from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import ConnectionPoolEntry
 
 from workbench.config import database_url, ensure_data_dir
 
 
-def _configure_sqlite(dbapi_connection, _connection_record) -> None:
+def _configure_sqlite(
+    dbapi_connection: DBAPIConnection, _connection_record: ConnectionPoolEntry
+) -> None:
     """Apply per-connection pragmas.
 
     SQLite ignores foreign keys unless asked, which would silently break the

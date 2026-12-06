@@ -16,6 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from workbench.database.models import Run, RunEvent, RunPhase, RunStatus, Task
+from workbench.jsontypes import JsonObject, json_list, json_object
 
 #: Statuses worth marking. The two active ones because work is happening,
 #: `awaiting_review` because a plan nobody has looked at is the state most
@@ -46,7 +47,7 @@ class TaskActivity:
     #: A plan run's proposed decomposition, when there is one. Carried here
     #: rather than fetched separately so the page can decide "Execute" vs
     #: "Approve & create N subtasks" without a second query per row.
-    proposed_subtasks: dict | None = None
+    proposed_subtasks: JsonObject | None = None
 
     #: What the agent asked, when it asked something. Shown on the row rather
     #: than behind a link: a question nobody reads is a run nobody unblocks,
@@ -60,7 +61,7 @@ class TaskActivity:
 
     @property
     def proposed_subtask_count(self) -> int:
-        return len((self.proposed_subtasks or {}).get("subtasks", []))
+        return len(json_list(json_object(self.proposed_subtasks).get("subtasks")))
 
     @property
     def label(self) -> str:
@@ -231,7 +232,10 @@ def pr_url_by_task(db: Session, project_id: int) -> dict[int, str]:
         .order_by(Run.id)
     ).all()
 
-    return {task_id: pr_url for task_id, pr_url in rows}  # noqa: C416
+    # Both columns are nullable in the schema; the query has already excluded the nulls.
+    return {
+        task_id: pr_url for task_id, pr_url in rows if task_id is not None and pr_url is not None
+    }
 
 
 def project_activity_fingerprint(db: Session, project_id: int) -> str:

@@ -5,6 +5,7 @@ tree — ordering, nesting, progress counts — can be tested directly. The web
 layer loads rows; this decides what they look like.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from workbench.database.models import RunPhase, Task, TaskStatus
@@ -98,7 +99,7 @@ class TaskNode:
         )
 
 
-def build_tree(tasks: list[Task]) -> list[TaskNode]:
+def build_tree(tasks: Sequence[Task]) -> list[TaskNode]:
     """Turn a flat list into roots with nested children.
 
     Tasks whose parent is missing from the input are treated as roots rather
@@ -127,7 +128,7 @@ def _sort(nodes: list[TaskNode]) -> None:
         _sort(node.children)
 
 
-def _assign_depth(nodes: list[TaskNode], depth: int) -> None:
+def _assign_depth(nodes: Sequence[TaskNode], depth: int) -> None:
     if depth > MAX_DEPTH:
         return
     for node in nodes:
@@ -135,7 +136,7 @@ def _assign_depth(nodes: list[TaskNode], depth: int) -> None:
         _assign_depth(node.children, depth + 1)
 
 
-def flatten(nodes: list[TaskNode]) -> list[TaskNode]:
+def flatten(nodes: Sequence[TaskNode]) -> list[TaskNode]:
     """Depth-first order, for rendering the tree as a flat indented list.
 
     Templates iterate a flat sequence and indent by `depth`, which avoids a
@@ -191,9 +192,9 @@ class ReadyTask:
 
 
 def ready_to_execute(
-    nodes: list[TaskNode],
-    activity: dict[int, TaskActivity],
-    pr_urls: dict[int, str],
+    nodes: Sequence[TaskNode],
+    activity: Mapping[int, TaskActivity],
+    pr_urls: Mapping[int, str],
     checkout: bool,
 ) -> list[ReadyTask]:
     """Leaf tasks a single click away from starting or continuing execution.
@@ -253,9 +254,9 @@ class ReviewTask:
 
 
 def ready_for_review(
-    nodes: list[TaskNode],
-    activity: dict[int, TaskActivity],
-    pr_urls: dict[int, str],
+    nodes: Sequence[TaskNode],
+    activity: Mapping[int, TaskActivity],
+    pr_urls: Mapping[int, str],
 ) -> list[ReviewTask]:
     """Leaf tasks with an open pull request nobody has closed out yet.
 
