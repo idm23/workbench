@@ -42,12 +42,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
+from typing import TypedDict
 
 import httpx
 
@@ -74,6 +75,7 @@ from workbench.config import (
     ssh_hosts,
     stream_host,
 )
+from workbench.jsontypes import JsonObject, JsonValue
 from workbench.logs import BOLD, GREEN, RED, YELLOW, configure_console_logging, paint
 
 logger = logging.getLogger(__name__)
@@ -149,7 +151,7 @@ class Check:
 
 
 def _run(
-    argv: list[str], *, timeout: float = PROBE_TIMEOUT_SECONDS
+    argv: Sequence[str], *, timeout: float = PROBE_TIMEOUT_SECONDS
 ) -> subprocess.CompletedProcess[str] | None:
     """Run a probe. Returns None when it could not be run at all.
 
@@ -1099,7 +1101,7 @@ def check_tailscale_serve() -> Check:
     )
 
 
-def _serves_port(config: object, wanted: int) -> bool:
+def _serves_port(config: JsonValue, wanted: int) -> bool:
     """Whether any proxy target in the serve config names this instance's port.
 
     Walks the whole document rather than indexing into it: the shape has
@@ -2196,7 +2198,22 @@ CLIENT_CHECKS = (
 UNALLOCATED_WARN_BYTES = 20 * 1024**3
 
 
-def _unallocated_beneath_root(tree: dict) -> tuple[str, int, int] | None:
+class _BlockDevice(TypedDict, total=False):
+    """One device in `lsblk --json --bytes`'s tree; only the fields read here."""
+
+    name: str
+    path: str | None
+    type: str
+    size: int | str | None
+    mountpoint: str | None
+    children: list[_BlockDevice]
+
+
+class _BlockDevices(TypedDict, total=False):
+    blockdevices: list[_BlockDevice]
+
+
+def _unallocated_beneath_root(tree: _BlockDevices) -> tuple[str, int, int] | None:
     """(root volume, its partition's size, bytes no volume uses), or None.
 
     None when `/` is not a logical volume, which is the common answer on a
@@ -2204,7 +2221,7 @@ def _unallocated_beneath_root(tree: dict) -> tuple[str, int, int] | None:
     `vgs`, because `vgs` needs root and the doctor usually is not.
     """
 
-    def walk(node: dict):
+    def walk(node: _BlockDevice) -> Iterator[tuple[_BlockDevice, _BlockDevice]]:
         for child in node.get("children", []):
             yield node, child
             yield from walk(child)
@@ -2398,7 +2415,7 @@ _PRESENTATION = {
 }
 
 
-def report(checks: list[Check]) -> None:
+def report(checks: Sequence[Check]) -> None:
     """Print every check, then repeat only the ones with something to do.
 
     The repetition is deliberate. The list above is the state of the machine;
@@ -2428,7 +2445,7 @@ def report(checks: list[Check]) -> None:
         logger.info("        %s", paint(BOLD, check.fix) if check.fix else check.detail)
 
 
-def as_payload(checks: list[Check]) -> dict[str, object]:
+def as_payload(checks: Sequence[Check]) -> JsonObject:
     """The machine-readable form, read by the web tier over a process boundary."""
     return {
         "instance": instance() or "production",
@@ -2497,7 +2514,7 @@ def _login() -> int:
         return 1
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     unknown = [argument for argument in arguments if argument not in FLAGS]
     if unknown:

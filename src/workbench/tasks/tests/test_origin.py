@@ -6,6 +6,9 @@ enough to hand it straight to `ensure_worktree`. So an invalid choice has to
 come back as data, not raise, in both directions.
 """
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -25,7 +28,7 @@ from workbench.tasks.origin import (
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -35,7 +38,7 @@ def session(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def project(session) -> Project:
+def project(session: Session) -> Project:
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -48,7 +51,7 @@ def project(session) -> Project:
     return project
 
 
-def test_unset_resolves_to_the_projects_default_branch(session, project):
+def test_unset_resolves_to_the_projects_default_branch(session: Session, project: Project) -> None:
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -56,7 +59,7 @@ def test_unset_resolves_to_the_projects_default_branch(session, project):
     assert resolve_origin(task, "") == "trunk"
 
 
-def test_prod_falls_back_to_main_with_no_default_branch(session):
+def test_prod_falls_back_to_main_with_no_default_branch(session: Session) -> None:
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -71,14 +74,14 @@ def test_prod_falls_back_to_main_with_no_default_branch(session):
     assert resolve_origin(task, PROD) == "main"
 
 
-def test_dev_resolves_to_the_literal_staging_branch(session, project):
+def test_dev_resolves_to_the_literal_staging_branch(session: Session, project: Project) -> None:
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
     assert resolve_origin(task, DEV) == "staging"
 
 
-def test_a_sibling_branch_is_selectable_by_task_id(session, project):
+def test_a_sibling_branch_is_selectable_by_task_id(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -90,7 +93,7 @@ def test_a_sibling_branch_is_selectable_by_task_id(session, project):
     assert resolve_origin(task, task_origin_value(sibling)) == "workbench/task-2-sibling"
 
 
-def test_an_unbranched_sibling_is_not_a_valid_origin(session, project):
+def test_an_unbranched_sibling_is_not_a_valid_origin(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -102,7 +105,7 @@ def test_an_unbranched_sibling_is_not_a_valid_origin(session, project):
     assert isinstance(result, InvalidOrigin)
 
 
-def test_a_task_in_another_tree_is_not_a_valid_origin(session, project):
+def test_a_task_in_another_tree_is_not_a_valid_origin(session: Session, project: Project) -> None:
     tree_a = create_task(session, project, title="tree a")
     assert isinstance(tree_a, Task)
     task = create_task(session, project, title="task", parent_id=tree_a.id)
@@ -118,7 +121,7 @@ def test_a_task_in_another_tree_is_not_a_valid_origin(session, project):
     assert isinstance(result, InvalidOrigin)
 
 
-def test_garbage_is_rejected_readably(session, project):
+def test_garbage_is_rejected_readably(session: Session, project: Project) -> None:
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -128,14 +131,16 @@ def test_garbage_is_rejected_readably(session, project):
     assert "not-a-real-choice" in result.message
 
 
-def test_origin_choices_always_offers_main_and_staging(session, project):
+def test_origin_choices_always_offers_main_and_staging(session: Session, project: Project) -> None:
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
     assert origin_choices(task)[:2] == [(DEV, "staging (dev)"), (PROD, "main (prod)")]
 
 
-def test_dev_is_offered_first_because_that_is_where_the_pull_request_goes(session, project):
+def test_dev_is_offered_first_because_that_is_where_the_pull_request_goes(
+    session: Session, project: Project
+) -> None:
     """Order is the default: the picker preselects the first option for a task
     nobody has chosen one for, and a run's pull request targets whatever its
     worktree was cut from. Branching from prod would aim the pull request at
@@ -146,7 +151,7 @@ def test_dev_is_offered_first_because_that_is_where_the_pull_request_goes(sessio
     assert origin_choices(task)[0][0] == DEFAULT == DEV
 
 
-def test_an_unset_origin_still_falls_back_to_prod(session, project):
+def test_an_unset_origin_still_falls_back_to_prod(session: Session, project: Project) -> None:
     """Deliberately not DEFAULT. An unset origin means a task created through
     the JSON API or before any of this existed, on a project that may have no
     branch called `staging` at all — where prod is the only ref known to
@@ -157,7 +162,9 @@ def test_an_unset_origin_still_falls_back_to_prod(session, project):
     assert resolve_origin(task, None) == project.default_branch
 
 
-def test_origin_choices_adds_a_branched_task_in_the_same_tree(session, project):
+def test_origin_choices_adds_a_branched_task_in_the_same_tree(
+    session: Session, project: Project
+) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -171,7 +178,9 @@ def test_origin_choices_adds_a_branched_task_in_the_same_tree(session, project):
     assert (task_origin_value(sibling), "sibling (workbench/task-2-sibling)") in choices
 
 
-def test_origin_branch_for_falls_back_when_the_stored_choice_no_longer_resolves(session, project):
+def test_origin_branch_for_falls_back_when_the_stored_choice_no_longer_resolves(
+    session: Session, project: Project
+) -> None:
     """A diffstat read back later should not go blank over a stale choice."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)

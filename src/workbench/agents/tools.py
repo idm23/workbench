@@ -24,16 +24,17 @@ import logging
 import os
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 import httpx
 
 from workbench.agents.protocol import SubtaskProposal
 from workbench.config import agent_environment
 from workbench.database.models import RunPhase
+from workbench.jsontypes import JsonObject, JsonValue
 
 logger = logging.getLogger(__name__)
 
@@ -115,16 +116,31 @@ class PlanSubmitted:
 type ToolOutcome = ToolResult | PlanSubmitted
 
 
+class FunctionSchema(TypedDict):
+    """A tool as a chat-completions server is told about it."""
+
+    name: str
+    description: str
+    parameters: JsonObject
+
+
+class ToolSchema(TypedDict):
+    """One entry of a request's `tools` list."""
+
+    type: str
+    function: FunctionSchema
+
+
 @dataclass(frozen=True)
 class Tool:
     """One callable, in the shape `/chat/completions` expects to be told about."""
 
     name: str
     description: str
-    parameters: dict[str, Any]
-    handler: Callable[[ToolContext, dict[str, Any]], ToolOutcome]
+    parameters: JsonObject
+    handler: Callable[[ToolContext, JsonObject], ToolOutcome]
 
-    def schema(self) -> dict[str, Any]:
+    def schema(self) -> ToolSchema:
         return {
             "type": "function",
             "function": {
@@ -188,7 +204,19 @@ def _resolve(context: ToolContext, raw: str) -> Path | ToolResult:
     return candidate
 
 
-def _list_files(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _integer(value: JsonValue) -> int:
+    """A tool argument the model meant as a whole number.
+
+    Models send `"40"` as often as `40`, so a numeric string counts. Anything
+    else raises `TypeError`, which `dispatch` reports to the model like any
+    other bad call.
+    """
+    if isinstance(value, int | float | str):
+        return int(value)
+    raise TypeError(f"expected a number, got {type(value).__name__}")
+
+
+def _list_files(context: ToolContext, args: JsonObject) -> ToolOutcome:
     target = _resolve(context, str(args.get("path") or "."))
     if isinstance(target, ToolResult):
         return target
@@ -196,7 +224,7 @@ def _list_files(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
         return ToolResult(f"{target} is not a directory.", is_error=True)
 
     root = context.worktree.resolve()
-    depth = max(1, min(int(args.get("depth") or 2), 6))
+    depth = max(1, min(_integer(args.get("depth") or 2), 6))
     lines: list[str] = []
     for current, dirnames, filenames in os.walk(target):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIPPED_DIRS)
@@ -221,7 +249,7 @@ def _list_files(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return ToolResult(clip("\n".join(lines) or "(no files)"))
 
 
-def _read_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _read_file(context: ToolContext, args: JsonObject) -> ToolOutcome:
     target = _resolve(context, str(args.get("path") or ""))
     if isinstance(target, ToolResult):
         return target
@@ -234,12 +262,12 @@ def _read_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
         return ToolResult(f"Could not read {target}: {exc}", is_error=True)
 
     lines = content.splitlines()
-    offset = max(1, int(args.get("offset") or args.get("line_start") or 1))
+    offset = max(1, _integer(args.get("offset") or args.get("line_start") or 1))
     requested = args.get("limit")
     if requested is None and args.get("line_end") is not None:
         # gpt-oss's own spelling is an inclusive range — see `_ALIASES`.
-        requested = int(args["line_end"]) - offset + 1
-    limit = max(1, min(int(requested or 400), 2000))
+        requested = _integer(args["line_end"]) - offset + 1
+    limit = max(1, min(_integer(requested or 400), 2000))
     window = lines[offset - 1 : offset - 1 + limit]
     # Numbered, because a model that can cite a line number can edit by it. The
     # gutter is `│`, not a tab: with a tab, gpt-oss read the separator as part
@@ -253,7 +281,7 @@ def _read_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return ToolResult(clip(numbered + tail) or "(empty file)")
 
 
-def _search(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _search(context: ToolContext, args: JsonObject) -> ToolOutcome:
     # `query` is gpt-oss's spelling, from the search tool it was trained with;
     # under a tight window it reached for it four times running and was told
     # only that a pattern was required. Same bargain as `_ALIASES`.
@@ -296,14 +324,15 @@ def _search(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return ToolResult(clip(relative))
 
 
-def _run_command(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _run_command(context: ToolContext, args: JsonObject) -> ToolOutcome:
     command = str(args.get("command") or "").strip()
     if not command:
         return ToolResult("A command is required.", is_error=True)
     timeout = max(
         1,
         min(
-            int(args.get("timeout") or DEFAULT_COMMAND_TIMEOUT_SECONDS), MAX_COMMAND_TIMEOUT_SECONDS
+            _integer(args.get("timeout") or DEFAULT_COMMAND_TIMEOUT_SECONDS),
+            MAX_COMMAND_TIMEOUT_SECONDS,
         ),
     )
 
@@ -436,7 +465,7 @@ def _broken_python(target: Path, before: str | None, after: str) -> str | None:
     return None
 
 
-def _write_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _write_file(context: ToolContext, args: JsonObject) -> ToolOutcome:
     target = _resolve(context, str(args.get("path") or ""))
     if isinstance(target, ToolResult):
         return target
@@ -578,7 +607,7 @@ def _parse_patch(text: str, default_path: str | None) -> list[_FilePatch] | str:
     return files or "The patch is empty."
 
 
-def _find_block(lines: list[str], wanted: list[str], start: int) -> tuple[int, int] | None:
+def _find_block(lines: Sequence[str], wanted: Sequence[str], start: int) -> tuple[int, int] | None:
     """Where `wanted` appears at or after `start`: (index, indentation shift).
 
     Exact first, then ignoring trailing whitespace, then with every line off by
@@ -616,7 +645,7 @@ def _shift(line: str, by: int) -> str:
     return " " * by + line if by > 0 else line[min(-by, _indent_width(line)) :]
 
 
-def _apply_chunks(content: str, chunks: list[_Chunk], path: str) -> tuple[str, list[int]] | str:
+def _apply_chunks(content: str, chunks: Sequence[_Chunk], path: str) -> tuple[str, list[int]] | str:
     """The file with every chunk applied in order, and where each landed."""
     trailing = content.endswith("\n")
     lines = (content[:-1] if trailing else content).split("\n")
@@ -662,7 +691,7 @@ def _apply_chunks(content: str, chunks: list[_Chunk], path: str) -> tuple[str, l
     return "\n".join(lines) + ("\n" if trailing else ""), landed
 
 
-def _apply_patch(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _apply_patch(context: ToolContext, args: JsonObject) -> ToolOutcome:
     """Apply a patch in the `*** Begin Patch` format — gpt-oss's own.
 
     Every file is checked before any is written, so a patch is applied whole
@@ -745,7 +774,7 @@ def _apply_patch(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return ToolResult("\n\n".join(reports))
 
 
-def _edit_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _edit_file(context: ToolContext, args: JsonObject) -> ToolOutcome:
     """Change part of a file, by quoting it or by naming its lines.
 
     Two ways in, because two models edit two ways. Quoting (`old_text`) stays
@@ -779,8 +808,8 @@ def _edit_file(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
         )
 
     try:
-        near = int(args["line_start"]) - 1 if args.get("line_start") is not None else None
-        end_line = int(args.get("line_end") or args["line_start"]) if near is not None else 0
+        near = _integer(args["line_start"]) - 1 if args.get("line_start") is not None else None
+        end_line = _integer(args.get("line_end") or args["line_start"]) if near is not None else 0
     except TypeError, ValueError:
         return ToolResult("line_start and line_end must be line numbers.", is_error=True)
 
@@ -929,7 +958,7 @@ def _nothing_looked_at(context: ToolContext, tool: str) -> ToolResult | None:
     )
 
 
-def _ask_user(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _ask_user(context: ToolContext, args: JsonObject) -> ToolOutcome:
     """Ask the person a question, and end the run waiting for the answer.
 
     Reported through the same endpoint as any other outcome, because that is
@@ -957,7 +986,7 @@ def _ask_user(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     )
 
 
-def _report_outcome(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _report_outcome(context: ToolContext, args: JsonObject) -> ToolOutcome:
     """Tell Workbench how the task went, through its own API.
 
     The same endpoint the Claude backend's skill curls, called the same way,
@@ -993,7 +1022,7 @@ def _report_outcome(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return _report(context, {"outcome": outcome, "detail": str(args.get("detail") or "") or None})
 
 
-def _report(context: ToolContext, payload: dict[str, Any]) -> ToolResult:
+def _report(context: ToolContext, payload: JsonObject) -> ToolResult:
     """POST one outcome to Workbench's own API. Shared by both tools that
     report one, so there is a single place that knows the route and a single
     behaviour when it cannot be reached."""
@@ -1014,7 +1043,7 @@ def _report(context: ToolContext, payload: dict[str, Any]) -> ToolResult:
     return ToolResult(f"Recorded outcome: {payload['outcome']}.")
 
 
-def _start_run(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _start_run(context: ToolContext, args: JsonObject) -> ToolOutcome:
     """Press Plan or Execute on a task, through the same API the task tree's
     own buttons post to.
 
@@ -1034,7 +1063,7 @@ def _start_run(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     if raw_task_id is None:
         return ToolResult("`task_id` must be the task's id, a number.", is_error=True)
     try:
-        task_id = int(raw_task_id)
+        task_id = _integer(raw_task_id)
     except TypeError, ValueError:
         return ToolResult("`task_id` must be the task's id, a number.", is_error=True)
 
@@ -1042,7 +1071,7 @@ def _start_run(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     if phase not in ("plan", "execute"):
         return ToolResult("`phase` must be 'plan' or 'execute'.", is_error=True)
 
-    payload: dict[str, Any] = {"phase": phase}
+    payload: JsonObject = {"phase": phase}
     if origin := args.get("origin"):
         payload["origin"] = str(origin)
     if agent := args.get("agent"):
@@ -1074,7 +1103,7 @@ def _start_run(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     )
 
 
-def _submit_plan(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
+def _submit_plan(context: ToolContext, args: JsonObject) -> ToolOutcome:
     if (refusal := _nothing_looked_at(context, "submit_plan")) is not None:
         return refusal
 
@@ -1099,7 +1128,10 @@ def _submit_plan(context: ToolContext, args: dict[str, Any]) -> ToolOutcome:
     return PlanSubmitted(plan=plan, subtasks=proposals)
 
 
-_PATH_PROPERTY = {"type": "string", "description": "Path relative to the worktree root."}
+_PATH_PROPERTY: JsonObject = {
+    "type": "string",
+    "description": "Path relative to the worktree root.",
+}
 
 
 #: Every tool, by name. Availability by phase is `tools_for` below; this is
@@ -1395,7 +1427,7 @@ def tool_names_for(phase: RunPhase) -> tuple[str, ...]:
     return WORKING_TOOLS
 
 
-def tools_for(phase: RunPhase) -> list[dict[str, Any]]:
+def tools_for(phase: RunPhase) -> list[ToolSchema]:
     """The tool schemas to send with a request, for one phase."""
     return [TOOLS[name].schema() for name in tool_names_for(phase)]
 
@@ -1416,7 +1448,7 @@ def tools_for(phase: RunPhase) -> list[dict[str, Any]]:
 _ALIASES = {"open_file": "read_file", "view_file": "read_file"}
 
 
-def dispatch(phase: RunPhase, name: str, args: dict[str, Any], context: ToolContext) -> ToolOutcome:
+def dispatch(phase: RunPhase, name: str, args: JsonObject, context: ToolContext) -> ToolOutcome:
     """Run one tool call, or explain why it did not happen.
 
     Refuses a tool that exists but is not offered in this phase, rather than

@@ -20,6 +20,7 @@ the run that was trying to say something.
 import json
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -77,7 +78,7 @@ def subscribe(
     auth: str,
     label: str,
     site_url: str | None = None,
-    event_kinds: list[str] | None = None,
+    event_kinds: Sequence[str] | None = None,
 ) -> DeviceSubscription:
     """Record a device's subscription, or update the one it already had.
 

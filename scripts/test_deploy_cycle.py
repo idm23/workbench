@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import httpx
@@ -69,7 +70,7 @@ def ok(message: str) -> None:
 
 
 def run(
-    argv: list[str], cwd: Path | None = None, check: bool = True
+    argv: Sequence[str], cwd: Path | None = None, check: bool = True
 ) -> subprocess.CompletedProcess:
     result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -181,7 +182,7 @@ def build_origin() -> None:
     run(["git", "config", "user.name", "CI"], cwd=CHECKOUT)
 
 
-def commit_to_origin(message: str, edit: dict[str, str]) -> str:
+def commit_to_origin(message: str, edit: Mapping[str, str]) -> str:
     """Apply file changes on origin's main and return the new revision."""
     staging = WORKSPACE / "push"
     remove_tree(staging)

@@ -29,6 +29,7 @@ import pwd
 import shutil
 import sqlite3
 import subprocess
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,7 +118,7 @@ def _owner_environment() -> dict[str, str]:
     return install.owner_environment()
 
 
-def _run(argv: list[str], *, as_owner: bool, timeout: int) -> subprocess.CompletedProcess[str]:
+def _run(argv: Sequence[str], *, as_owner: bool, timeout: int) -> subprocess.CompletedProcess[str]:
     """Run a command, dropping to the checkout's owner when asked.
 
     This process runs as root so it can restart the unit, but anything touching

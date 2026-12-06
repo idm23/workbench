@@ -24,6 +24,7 @@ import logging
 import math
 import struct
 import zlib
+from collections.abc import Sequence
 from pathlib import Path
 
 from workbench.logs import configure_console_logging
@@ -61,7 +62,7 @@ def _polygons() -> list[list[Point]]:
     return [HORN, _rect_to_poly(FACE), WAIST, _rect_to_poly(BASE)]
 
 
-def _point_in_convex_polygon(px: float, py: float, poly: list[Point]) -> bool:
+def _point_in_convex_polygon(px: float, py: float, poly: Sequence[Point]) -> bool:
     """True if (px, py) is inside the convex polygon `poly` (either winding)."""
     signs = set()
     n = len(poly)
@@ -127,7 +128,7 @@ def downsample(pixels: list[list[RGB]], src_size: int, dst_size: int) -> list[li
     return out
 
 
-def write_png(path: Path, pixels: list[list[RGB]], size: int) -> None:
+def write_png(path: Path, pixels: Sequence[Sequence[RGB]], size: int) -> None:
     """Minimal, dependency-free 8-bit truecolor PNG encoder — just enough to
     write a flat-shaded icon, not a general-purpose one."""
 
@@ -152,7 +153,7 @@ def write_svg(path: Path) -> None:
         r, g, b = c
         return f"#{r:02x}{g:02x}{b:02x}"
 
-    def pts(poly: list[Point]) -> str:
+    def pts(poly: Sequence[Point]) -> str:
         return " ".join(f"{x},{y}" for x, y in poly)
 
     shapes = "\n  ".join(

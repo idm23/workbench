@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from workbench import tailnet
@@ -103,7 +104,7 @@ def _ssh_hosts_argument() -> list[str] | None:
     return None
 
 
-def record(hosts: list[str] | None) -> None:
+def record(hosts: Sequence[str] | None) -> None:
     """Write the role and, when given, the host patterns. As the person, so no chown."""
     marker = role_marker()
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -193,7 +194,7 @@ def log_in(status: tailnet.TailnetStatus | None) -> None:
     info(f"joined '{outcome.status.tailnet}' as {outcome.status.hostname}, tagged {tailnet.tag()}")
 
 
-def ssh_block(hosts: list[str]) -> str:
+def ssh_block(hosts: Sequence[str]) -> str:
     binary = _which("tailscale") or "tailscale"
     return "\n".join(
         [

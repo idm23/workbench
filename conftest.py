@@ -4,13 +4,15 @@ Kept at the repository root because `testpaths` covers both `src/workbench`
 and `tests`, and this has to apply to both.
 """
 
+from collections.abc import Iterator
+
 import pytest
 
 from workbench.database.db import reset_engine
 
 
 @pytest.fixture(autouse=True)
-def _close_the_process_wide_engine():
+def _close_the_process_wide_engine() -> Iterator[None]:
     """Dispose of whatever process-wide engine a test caused to exist.
 
     Code under test builds one through `get_engine()` whenever it opens a

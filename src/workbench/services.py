@@ -17,6 +17,7 @@ say "still going" without a second mechanism to keep in sync.
 """
 
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -68,7 +69,7 @@ class ServiceUnit:
         return ""
 
 
-def _show(units: list[str]) -> dict[str, tuple[bool, str]]:
+def _show(units: Sequence[str]) -> dict[str, tuple[bool, str]]:
     """ActiveState/SubState for each unit, in one call.
 
     A unit `systemctl` has never heard of — a run whose row is stale, a

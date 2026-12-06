@@ -24,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from workbench.config import DEFAULT_BACKEND, DEFAULT_EXECUTOR
+from workbench.jsontypes import JsonObject
 
 # Explicit constraint naming matters more than usual here: SQLite cannot ALTER
 # most constraints, so Alembic rewrites the table instead (batch mode), and it
@@ -520,7 +521,7 @@ class Run(Base):
     # A plan run's proposed decomposition, from structured output:
     # {"subtasks": [{"title", "body", "ready_to_execute"}, ...]}. Consumed
     # once, by the approve route, then left as a record of what was proposed.
-    proposed_subtasks: Mapped[dict | None] = mapped_column(JSON, default=None)
+    proposed_subtasks: Mapped[JsonObject | None] = mapped_column(JSON, default=None)
 
     # Reported by the backend on completion, where it reports them at all — a
     # locally hosted model will leave cost null rather than zero. Recorded now
@@ -590,7 +591,7 @@ class RunEvent(Base):
     #: SQLite, but the writer no longer calls json.dumps and the reader no
     #: longer has to guard against a json.JSONDecodeError on its own rows —
     #: two places the round trip could previously disagree.
-    payload: Mapped[dict] = mapped_column(JSON)
+    payload: Mapped[JsonObject] = mapped_column(JSON)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
@@ -656,7 +657,7 @@ class Node(Base):
     #: `lan_address`/`tailnet_address` pair because the order is the whole
     #: point, and because a third path — a VPN, a name that starts resolving —
     #: should not need a migration.
-    addresses: Mapped[list] = mapped_column(JSON, default=list)
+    addresses: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     #: The address that answered last. Not a cache of the list above but an
     #: answer to a different question: which of these actually works from
@@ -668,7 +669,7 @@ class Node(Base):
     #: rather than a role column: the interesting machines will have more than
     #: one, and a head asking "who can do X" should not have to know what else
     #: they do.
-    capabilities: Mapped[list] = mapped_column(JSON, default=list)
+    capabilities: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     #: What it is serving and what it is serving it with. Both nullable and
     #: both descriptive — a head does not act on them, it shows them, which is
@@ -722,7 +723,7 @@ class DeviceSubscription(Base):
     #: Which notifications this device wants. A list rather than a pair of
     #: booleans: the vocabulary grows, and a device that only wants to be
     #: interrupted for questions is the obvious first thing someone asks for.
-    event_kinds: Mapped[list] = mapped_column(JSON, default=list)
+    event_kinds: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     #: Turned off rather than deleted, so a device can be silenced without
     #: having to be subscribed again from that device — which is the one thing

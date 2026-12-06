@@ -9,6 +9,9 @@ already holds itself to for the model server.
 import os
 import pwd
 import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -17,7 +20,7 @@ from workbench.config import GAMESCOPE, X11_DUMMY
 from workbench.install import InstallError
 
 
-def test_install_dispatches_on_the_declared_backend(monkeypatch):
+def test_install_dispatches_on_the_declared_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "render_backend", lambda: GAMESCOPE)
     monkeypatch.setattr(render, "_install_gamescope", lambda: "gamescope-called")
     monkeypatch.setattr(
@@ -27,7 +30,7 @@ def test_install_dispatches_on_the_declared_backend(monkeypatch):
     assert render.install() == "gamescope-called"
 
 
-def test_the_default_backend_dispatches_to_x11_dummy(monkeypatch):
+def test_the_default_backend_dispatches_to_x11_dummy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "render_backend", lambda: X11_DUMMY)
     monkeypatch.setattr(render, "_install_x11_dummy", lambda: "x11-called")
     monkeypatch.setattr(
@@ -37,7 +40,7 @@ def test_the_default_backend_dispatches_to_x11_dummy(monkeypatch):
     assert render.install() == "x11-called"
 
 
-def test_gamescope_is_not_implemented_yet(caplog):
+def test_gamescope_is_not_implemented_yet(caplog: pytest.LogCaptureFixture) -> None:
     """Stubbed on purpose — see the module docstring for why x11-dummy is the
     default rather than this."""
     with caplog.at_level("WARNING"):
@@ -46,7 +49,9 @@ def test_gamescope_is_not_implemented_yet(caplog):
     assert "not implemented" in caplog.text
 
 
-def test_no_systemd_skips_x11_rather_than_failing(monkeypatch, caplog):
+def test_no_systemd_skips_x11_rather_than_failing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The container path, mirroring the model server's and the gaming
     switch's — the install still has to finish and say what a real gaming
     node would have got."""
@@ -58,7 +63,9 @@ def test_no_systemd_skips_x11_rather_than_failing(monkeypatch, caplog):
     assert "no render surface" in caplog.text.lower()
 
 
-def test_xorg_conf_is_written_only_when_it_changed(monkeypatch, tmp_path):
+def test_xorg_conf_is_written_only_when_it_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     target = tmp_path / "xorg-dummy.conf"
     monkeypatch.setattr(render, "X11_CONF_PATH", target)
     monkeypatch.setattr(render, "render_unit", lambda name: "rendered content\n")
@@ -76,7 +83,9 @@ def test_xorg_conf_is_written_only_when_it_changed(monkeypatch, tmp_path):
     assert written == [target]  # unchanged: no second write
 
 
-def test_x11_unit_is_written_to_the_system_dir_only_when_changed(monkeypatch, tmp_path):
+def test_x11_unit_is_written_to_the_system_dir_only_when_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Found the hard way: a `systemd --user` unit can never run as root, and
     opening the VT this needs is root-only on a machine with no setuid
     `Xorg.wrap`. See the module docstring for why this is `SYSTEMD_DIR`, the
@@ -100,7 +109,7 @@ def test_x11_unit_is_written_to_the_system_dir_only_when_changed(monkeypatch, tm
     assert written == [expected]  # unchanged: no second write
 
 
-def test_enable_system_unit_needs_no_account_impersonation(monkeypatch):
+def test_enable_system_unit_needs_no_account_impersonation(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     monkeypatch.setattr(render, "run", lambda argv, **k: calls.append(argv) or None)
 
@@ -108,8 +117,10 @@ def test_enable_system_unit_needs_no_account_impersonation(monkeypatch):
     assert calls == [["systemctl", "enable", "--now", render.X11_UNIT_NAME]]
 
 
-def test_a_raising_enable_is_a_warning_not_a_crash(monkeypatch, caplog):
-    def fake_run(argv, **kwargs):
+def test_a_raising_enable_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fake_run(argv: Sequence[str], **kwargs: object) -> Never:
         raise InstallError("unit not found")
 
     monkeypatch.setattr(render, "run", fake_run)
@@ -120,8 +131,10 @@ def test_a_raising_enable_is_a_warning_not_a_crash(monkeypatch, caplog):
     assert render.X11_UNIT_NAME in caplog.text
 
 
-def test_a_raising_xorg_install_is_a_warning_not_a_crash(monkeypatch, caplog):
-    def fake_run(argv, **kwargs):
+def test_a_raising_xorg_install_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fake_run(argv: Sequence[str], **kwargs: object) -> Never:
         raise InstallError("no space left on device")
 
     monkeypatch.setattr(render.shutil, "which", lambda name: None)
@@ -133,18 +146,22 @@ def test_a_raising_xorg_install_is_a_warning_not_a_crash(monkeypatch, caplog):
     assert "xserver-xorg-core" in caplog.text
 
 
-def test_render_session_is_unknown_with_no_gaming_user(monkeypatch):
+def test_render_session_is_unknown_with_no_gaming_user(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "gaming_user", lambda: None)
     assert render.render_session_is_up() is None
 
 
-def test_render_session_is_false_for_the_unimplemented_gamescope_backend(monkeypatch):
+def test_render_session_is_false_for_the_unimplemented_gamescope_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(render, "gaming_user", lambda: "ian")
     monkeypatch.setattr(render, "render_backend", lambda: GAMESCOPE)
     assert render.render_session_is_up() is False
 
 
-def test_render_session_probes_the_system_unit_for_x11_dummy(monkeypatch):
+def test_render_session_probes_the_system_unit_for_x11_dummy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A real probe now that the unit is system-level — no per-account
     impersonation needed, unlike the `systemd --user` shape this was first
     tried against."""
@@ -165,7 +182,9 @@ def test_render_session_probes_the_system_unit_for_x11_dummy(monkeypatch):
     assert render.render_session_is_up() is False
 
 
-def test_display_environment_is_written_only_when_changed(monkeypatch, tmp_path):
+def test_display_environment_is_written_only_when_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     real = pwd.getpwuid(os.getuid())
     fake_account = pwd.struct_passwd(
         (
@@ -187,7 +206,9 @@ def test_display_environment_is_written_only_when_changed(monkeypatch, tmp_path)
     assert render._write_display_environment(fake_account) is False
 
 
-def test_install_x11_dummy_sets_display_for_the_gaming_user(monkeypatch, tmp_path):
+def test_install_x11_dummy_sets_display_for_the_gaming_user(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Nothing about the X server itself needs the gaming account, but
     Sunshine — a client of it, running as that account — has no other way to
     learn where the display is."""
@@ -222,7 +243,9 @@ def test_install_x11_dummy_sets_display_for_the_gaming_user(monkeypatch, tmp_pat
     assert restarted == [fake_account]
 
 
-def test_install_x11_dummy_skips_display_setup_with_no_gaming_user(monkeypatch):
+def test_install_x11_dummy_skips_display_setup_with_no_gaming_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_ensure_xorg_installed", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: None)
@@ -236,7 +259,7 @@ def test_install_x11_dummy_skips_display_setup_with_no_gaming_user(monkeypatch):
     assert render._install_x11_dummy() is True
 
 
-def test_the_xorg_conf_never_blanks_the_display():
+def test_the_xorg_conf_never_blanks_the_display() -> None:
     """Xorg's defaults blank after ten idle minutes and then power the monitor
     down, and a stream carries no local input - so the node went black ten
     minutes into every session somebody was only watching."""
@@ -248,7 +271,7 @@ def test_the_xorg_conf_never_blanks_the_display():
 
 
 class _Xset:
-    def __init__(self, stdout: str, returncode: int = 0):
+    def __init__(self, stdout: str, returncode: int = 0) -> None:
         self.stdout = stdout
         self.returncode = returncode
 
@@ -270,18 +293,20 @@ DPMS (Display Power Management Signaling):
 """
 
 
-def test_a_server_with_its_defaults_is_reported_as_blanking(monkeypatch):
+def test_a_server_with_its_defaults_is_reported_as_blanking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """What homebox-node-1 answered while its stream was solid black."""
     monkeypatch.setattr(render, "_xset", lambda *args: _Xset(XSET_BLANKING))
     assert render.display_blanks() is True
 
 
-def test_a_server_told_never_to_blank_is_reported_as_such(monkeypatch):
+def test_a_server_told_never_to_blank_is_reported_as_such(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "_xset", lambda *args: _Xset(XSET_NEVER))
     assert render.display_blanks() is False
 
 
-def test_dpms_alone_still_counts_as_blanking(monkeypatch):
+def test_dpms_alone_still_counts_as_blanking(monkeypatch: pytest.MonkeyPatch) -> None:
     """The screen saver off is not enough: DPMS powering the monitor down
     captures as the same black frame."""
     monkeypatch.setattr(
@@ -292,12 +317,14 @@ def test_dpms_alone_still_counts_as_blanking(monkeypatch):
     assert render.display_blanks() is True
 
 
-def test_a_server_that_cannot_be_asked_is_unknown(monkeypatch):
+def test_a_server_that_cannot_be_asked_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "_xset", lambda *args: None)
     assert render.display_blanks() is None
 
 
-def test_converging_applies_no_blanking_to_a_running_server(monkeypatch):
+def test_converging_applies_no_blanking_to_a_running_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Live, and on every tick: the configuration only takes effect at the
     server's next start, and restarting it would end whatever is on screen."""
     applied = []
@@ -315,7 +342,7 @@ def test_converging_applies_no_blanking_to_a_running_server(monkeypatch):
     assert applied == [render.XSET_NEVER_BLANK]
 
 
-def test_converging_leaves_a_stopped_server_alone(monkeypatch):
+def test_converging_leaves_a_stopped_server_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(render, "render_backend", lambda: X11_DUMMY)
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: False)
@@ -325,7 +352,7 @@ def test_converging_leaves_a_stopped_server_alone(monkeypatch):
     render.converge()
 
 
-def test_a_node_without_xset_is_given_it(monkeypatch):
+def test_a_node_without_xset_is_given_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """The doctor's question and the live fix both need `xset`, which a
     minimal server image does not have even when Xorg is installed."""
     installed = []
@@ -338,7 +365,9 @@ def test_a_node_without_xset_is_given_it(monkeypatch):
     assert installed == [["apt-get", "install", "-y", "x11-xserver-utils"]]
 
 
-def test_the_window_manager_is_kept_running_for_the_player(tmp_path, monkeypatch):
+def test_the_window_manager_is_kept_running_for_the_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Without one, a game that opens over Big Picture never gets focus, and
     Steam sends the controller to the focused window."""
     import pwd as _pwd
@@ -375,7 +404,9 @@ class _Finished:
     stderr = ""
 
 
-def test_the_old_user_level_x_unit_is_stopped_and_removed(monkeypatch, tmp_path):
+def test_the_old_user_level_x_unit_is_stopped_and_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The first version ran X as a user unit, which cannot work here, and left
     it crash-looping beside the system unit that replaced it."""
     stale = tmp_path / "workbench-x11.service"
@@ -399,7 +430,9 @@ def test_the_old_user_level_x_unit_is_stopped_and_removed(monkeypatch, tmp_path)
     assert as_account[-1] == ["systemctl", "--user", "daemon-reload"]
 
 
-def test_with_no_old_user_level_x_unit_nothing_happens(monkeypatch, tmp_path):
+def test_with_no_old_user_level_x_unit_nothing_happens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(render, "STALE_USER_X11_UNIT", tmp_path / "absent.service")
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "run", lambda *a, **k: pytest.fail("touched the machine"))
@@ -410,14 +443,16 @@ def test_with_no_old_user_level_x_unit_nothing_happens(monkeypatch, tmp_path):
     assert render.remove_stale_user_x11_unit() is False
 
 
-def test_a_failed_removal_is_a_warning_not_a_crash(monkeypatch, tmp_path, caplog):
+def test_a_failed_removal_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     stale = tmp_path / "workbench-x11.service"
     stale.write_text("[Unit]\n")
     monkeypatch.setattr(render, "STALE_USER_X11_UNIT", stale)
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "gaming_user", lambda: None)
 
-    def refuse(argv, **k):
+    def refuse(argv: Sequence[str], **k: object) -> Never:
         raise InstallError("sudo said no")
 
     monkeypatch.setattr(render, "run", refuse)

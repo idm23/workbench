@@ -33,8 +33,10 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
+from workbench.jsontypes import json_str
 from workbench.logs import BOLD, GREEN, RED, YELLOW, configure_console_logging, paint
 
 logger = logging.getLogger(__name__)
@@ -149,7 +151,7 @@ def seed_rows() -> tuple[int, int]:
         return plan_run.id, run.id
 
 
-def start_app(env: dict[str, str]) -> subprocess.Popen:
+def start_app(env: Mapping[str, str]) -> subprocess.Popen:
     """The app, because `report_outcome` is an HTTP call to it.
 
     Without one running, a model that does everything right still gets an error
@@ -196,7 +198,7 @@ def report_plan(run_id: int, seconds: float) -> bool:
         assert run is not None
         events = db.query(RunEvent).filter(RunEvent.run_id == run_id).order_by(RunEvent.seq).all()
         tools = [
-            (event.payload or {}).get("name")
+            json_str(event.payload.get("name"))
             for event in events
             if event.kind is RunEventKind.TOOL_USE
         ]
@@ -237,7 +239,7 @@ def report(run_id: int, seconds: float) -> bool:
         assert run is not None
         events = db.query(RunEvent).filter(RunEvent.run_id == run_id).order_by(RunEvent.seq).all()
         tools = [
-            (event.payload or {}).get("name")
+            json_str(event.payload.get("name"))
             for event in events
             if event.kind is RunEventKind.TOOL_USE
         ]

@@ -7,7 +7,9 @@ needs the systemd branch monkeypatches both that and the subprocess call
 rather than touching a real unit.
 """
 
-from typing import Any
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Never
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,7 +34,7 @@ from workbench.services import ServiceUnit, active_shells, running_services
 
 
 @pytest.fixture(autouse=True)
-def no_real_systemd(monkeypatch):
+def no_real_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
     """This box may well have a real systemd, unlike the CI container the
     rest of the suite assumes — force the no-systemd path by default so a
     test is never quietly deciding its own outcome from the machine it
@@ -43,12 +45,12 @@ def no_real_systemd(monkeypatch):
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
 
-    def override():
+    def override() -> Iterator[Session]:
         db = Session(engine)
         try:
             yield db
@@ -72,22 +74,22 @@ def session(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def a_task(session) -> Task:
+def a_task(session: Session) -> Task:
     return session.query(Task).one()
 
 
-def a_project(session) -> Project:
+def a_project(session: Session) -> Project:
     return session.query(Project).one()
 
 
 # --- running_services --------------------------------------------------------
 
 
-def test_nothing_running_is_an_empty_list(session):
+def test_nothing_running_is_an_empty_list(session: Session) -> None:
     assert running_services(session) == []
 
 
-def test_an_active_run_shows_up_without_systemd(session):
+def test_an_active_run_shows_up_without_systemd(session: Session) -> None:
     """No systemd on this machine, but a run holding a concurrency slot is
     still worth showing — it is a real thing happening right now."""
     task = a_task(session)
@@ -107,7 +109,7 @@ def test_an_active_run_shows_up_without_systemd(session):
     assert found[0].run.id == run.id
 
 
-def test_a_finished_run_is_not_a_service(session):
+def test_a_finished_run_is_not_a_service(session: Session) -> None:
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.SUCCEEDED)
     session.add(run)
@@ -116,7 +118,7 @@ def test_a_finished_run_is_not_a_service(session):
     assert running_services(session) == []
 
 
-def test_a_project_conversation_is_labelled_by_the_project(session):
+def test_a_project_conversation_is_labelled_by_the_project(session: Session) -> None:
     project = a_project(session)
     run = Run(
         project_id=project.id,
@@ -133,7 +135,9 @@ def test_a_project_conversation_is_labelled_by_the_project(session):
     assert found[0].label == "Conversation: idm23/workbench"
 
 
-def test_systemd_units_are_read_when_the_machine_has_one(session, monkeypatch):
+def test_systemd_units_are_read_when_the_machine_has_one(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The static app/deploy units and a systemd-executed run's own unit all
     come from one batched `systemctl show` — this stubs that call rather
     than touching a real unit."""
@@ -148,7 +152,7 @@ def test_systemd_units_are_read_when_the_machine_has_one(session, monkeypatch):
     monkeypatch.setattr(services_module, "service_name", lambda: "workbench")
     monkeypatch.setattr(services_module, "deploy_unit_name", lambda: "workbench-deploy")
 
-    def fake_show(units: list[str]) -> dict[str, tuple[bool, str]]:
+    def fake_show(units: Sequence[str]) -> dict[str, tuple[bool, str]]:
         return {
             "workbench.service": (True, "active (running)"),
             "workbench-deploy.service": (False, "inactive (dead)"),
@@ -171,7 +175,9 @@ def test_systemd_units_are_read_when_the_machine_has_one(session, monkeypatch):
     assert len(found) == 4
 
 
-def test_a_run_started_before_systemd_shows_unknown_rather_than_erroring(session, monkeypatch):
+def test_a_run_started_before_systemd_shows_unknown_rather_than_erroring(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`systemctl show` on a unit it has never heard of answers with nothing
     for that block, not an error — a stale handle must not crash the page."""
     task = a_task(session)
@@ -191,7 +197,7 @@ def test_a_run_started_before_systemd_shows_unknown_rather_than_erroring(session
     assert run_service.state == "unknown"
 
 
-def test_status_class_reflects_state():
+def test_status_class_reflects_state() -> None:
     active = ServiceUnit(unit="a", label="a", active=True, state="active (running)")
     failed = ServiceUnit(unit="b", label="b", active=False, state="failed (failed)")
     resting = ServiceUnit(unit="c", label="c", active=False, state="inactive (dead)")
@@ -201,7 +207,7 @@ def test_status_class_reflects_state():
     assert resting.status_class == ""
 
 
-def test_show_parses_a_batched_systemctl_call(monkeypatch):
+def test_show_parses_a_batched_systemctl_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """The real parser, against real `systemctl show`-shaped output —
     blocks separated by a blank line, one `Key=Value` pair per line."""
     output = (
@@ -222,8 +228,8 @@ def test_show_parses_a_batched_systemctl_call(monkeypatch):
     assert result["workbench-deploy.timer"] == (True, "active (waiting)")
 
 
-def test_show_with_no_units_skips_the_call_entirely(monkeypatch):
-    def fail(*_a: Any, **_k: Any):
+def test_show_with_no_units_skips_the_call_entirely(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_a: object, **_k: object) -> Never:
         pytest.fail("systemctl should not be invoked for an empty unit list")
 
     monkeypatch.setattr(services_module.subprocess, "run", fail)
@@ -234,7 +240,7 @@ def test_show_with_no_units_skips_the_call_entirely(monkeypatch):
 # --- active_shells -----------------------------------------------------------
 
 
-def _running_run(session) -> Run:
+def _running_run(session: Session) -> Run:
     run = Run(
         task_id=a_task(session).id,
         phase=RunPhase.EXECUTE,
@@ -246,7 +252,7 @@ def _running_run(session) -> Run:
     return run
 
 
-def test_an_unresolved_bash_call_is_a_shell_in_progress(session):
+def test_an_unresolved_bash_call_is_a_shell_in_progress(session: Session) -> None:
     run = _running_run(session)
     append_event(
         session,
@@ -262,7 +268,7 @@ def test_an_unresolved_bash_call_is_a_shell_in_progress(session):
     assert found[0].command == "pytest -q"
 
 
-def test_a_resolved_bash_call_is_not_shown(session):
+def test_a_resolved_bash_call_is_not_shown(session: Session) -> None:
     run = _running_run(session)
     append_event(
         session,
@@ -277,7 +283,7 @@ def test_a_resolved_bash_call_is_not_shown(session):
     assert active_shells(session) == []
 
 
-def test_a_non_bash_tool_call_is_never_a_shell(session):
+def test_a_non_bash_tool_call_is_never_a_shell(session: Session) -> None:
     run = _running_run(session)
     append_event(
         session,
@@ -289,7 +295,7 @@ def test_a_non_bash_tool_call_is_never_a_shell(session):
     assert active_shells(session) == []
 
 
-def test_only_the_newest_unresolved_call_is_shown(session):
+def test_only_the_newest_unresolved_call_is_shown(session: Session) -> None:
     run = _running_run(session)
     append_event(
         session,
@@ -311,7 +317,7 @@ def test_only_the_newest_unresolved_call_is_shown(session):
     assert found[0].command == "second"
 
 
-def test_a_finished_runs_events_are_never_scanned(session):
+def test_a_finished_runs_events_are_never_scanned(session: Session) -> None:
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.SUCCEEDED)
     session.add(run)
@@ -326,7 +332,7 @@ def test_a_finished_runs_events_are_never_scanned(session):
     assert active_shells(session) == []
 
 
-def test_a_shells_label_matches_its_runs(session):
+def test_a_shells_label_matches_its_runs(session: Session) -> None:
     run = _running_run(session)
     append_event(
         session,
@@ -342,18 +348,18 @@ def test_a_shells_label_matches_its_runs(session):
 
 
 @pytest.fixture
-def client(session):
+def client(session: Session) -> TestClient:
     return TestClient(app)
 
 
-def test_the_services_page_renders_with_nothing_running(client):
+def test_the_services_page_renders_with_nothing_running(client: TestClient) -> None:
     page = client.get("/services").text
 
     assert "Nothing running" in page
     assert "No shell commands in flight" in page
 
 
-def test_the_services_page_lists_an_active_run(client, session):
+def test_the_services_page_lists_an_active_run(client: TestClient, session: Session) -> None:
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.RUNNING)
     run.executor = "local-process"
@@ -367,7 +373,7 @@ def test_the_services_page_lists_an_active_run(client, session):
     assert f"/runs/{run.id}" in page
 
 
-def test_the_services_page_shows_a_shell_in_progress(client, session):
+def test_the_services_page_shows_a_shell_in_progress(client: TestClient, session: Session) -> None:
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.RUNNING)
     session.add(run)
@@ -384,5 +390,5 @@ def test_the_services_page_shows_a_shell_in_progress(client, session):
     assert "pytest -q" in page
 
 
-def test_the_home_page_links_to_it(client):
+def test_the_home_page_links_to_it(client: TestClient) -> None:
     assert 'href="/services"' in client.get("/").text

@@ -7,6 +7,8 @@ rather than as anything a person could act on.
 """
 
 import subprocess
+from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 
@@ -48,17 +50,17 @@ from workbench.git.worktrees import (
         ("MiXeD CaSe", "mixed-case"),
     ],
 )
-def test_slugify(title, expected):
+def test_slugify(title: str, expected: str) -> None:
     assert slugify(title) == expected
 
 
-def test_slugify_falls_back_when_nothing_survives():
+def test_slugify_falls_back_when_nothing_survives() -> None:
     """A title of pure punctuation still has to produce a usable branch."""
     assert slugify("!!!") == "task"
     assert slugify("") == "task"
 
 
-def test_slugify_does_not_end_in_a_hyphen_after_truncation():
+def test_slugify_does_not_end_in_a_hyphen_after_truncation() -> None:
     """git accepts it, but `task-12-add-support-for-` reads like a bug."""
     slug = slugify("add support for a really long thing that keeps going", limit=20)
 
@@ -66,18 +68,21 @@ def test_slugify_does_not_end_in_a_hyphen_after_truncation():
     assert len(slug) <= 20
 
 
-def test_branch_name_is_namespaced_and_includes_the_id():
+def test_branch_name_is_namespaced_and_includes_the_id() -> None:
     assert branch_name(12, "Add route tests") == "workbench/task-12-add-route-tests"
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch):
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A real git repository with one commit, and worktrees pointed at tmp."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
 
     path = tmp_path / "repo"
     path.mkdir()
-    run = lambda *args: subprocess.run(args, cwd=path, check=True, capture_output=True)  # noqa: E731
+
+    def run(*args: str) -> None:
+        subprocess.run(args, cwd=path, check=True, capture_output=True)
+
     run("git", "init", "-b", "main")
     run("git", "config", "user.email", "test@example.com")
     run("git", "config", "user.name", "Test")
@@ -87,7 +92,7 @@ def repo(tmp_path, monkeypatch):
     return path
 
 
-def test_ensure_worktree_creates_a_branch_and_checkout(repo):
+def test_ensure_worktree_creates_a_branch_and_checkout(repo: Path) -> None:
     result = ensure_worktree(repo, task_id=1, title="Add route tests", base_branch="main")
 
     assert isinstance(result, WorktreeReady)
@@ -95,14 +100,14 @@ def test_ensure_worktree_creates_a_branch_and_checkout(repo):
     assert (result.path / "README.md").exists()
 
 
-def test_ensure_worktree_is_idempotent(repo):
+def test_ensure_worktree_is_idempotent(repo: Path) -> None:
     first = ensure_worktree(repo, task_id=1, title="Same task", base_branch="main")
     second = ensure_worktree(repo, task_id=1, title="Same task", base_branch="main")
 
     assert first == second
 
 
-def test_a_setup_command_gets_the_scratch_database(repo, tmp_path):
+def test_a_setup_command_gets_the_scratch_database(repo: Path, tmp_path: Path) -> None:
     """It runs the task branch's code, so it must not migrate production (#87)."""
     ready = ensure_worktree(repo, task_id=1, title="Setup", base_branch="main")
     assert isinstance(ready, WorktreeReady)
@@ -114,7 +119,7 @@ def test_a_setup_command_gets_the_scratch_database(repo, tmp_path):
     assert result.stdout != str(tmp_path / "data" / "workbench.db")
 
 
-def test_removing_a_worktree_removes_its_scratch_database(repo):
+def test_removing_a_worktree_removes_its_scratch_database(repo: Path) -> None:
     ready = ensure_worktree(repo, task_id=1, title="Doomed", base_branch="main")
     assert isinstance(ready, WorktreeReady)
     agent_database(ready.path).write_text("", encoding="utf-8")
@@ -124,14 +129,14 @@ def test_removing_a_worktree_removes_its_scratch_database(repo):
     assert not agent_database_dir(ready.path).exists()
 
 
-def test_has_commits_is_false_before_any_work(repo):
+def test_has_commits_is_false_before_any_work(repo: Path) -> None:
     result = ensure_worktree(repo, task_id=1, title="Nothing yet", base_branch="main")
 
     assert isinstance(result, WorktreeReady)
     assert has_commits(result.path, "main") is False
 
 
-def test_has_commits_and_diffstat_see_committed_work(repo):
+def test_has_commits_and_diffstat_see_committed_work(repo: Path) -> None:
     result = ensure_worktree(repo, task_id=1, title="Do work", base_branch="main")
     assert isinstance(result, WorktreeReady)
     worktree = result.path
@@ -147,12 +152,12 @@ def test_has_commits_and_diffstat_see_committed_work(repo):
     assert "new.txt" in diffstat(worktree, "main")
 
 
-def test_diffstat_of_a_missing_worktree_is_empty_not_an_error(tmp_path):
+def test_diffstat_of_a_missing_worktree_is_empty_not_an_error(tmp_path: Path) -> None:
     """Callers render this straight into a page; it must never raise."""
     assert diffstat(tmp_path / "gone", "main") == ""
 
 
-def test_git_failure_is_returned_not_raised(repo):
+def test_git_failure_is_returned_not_raised(repo: Path) -> None:
     """The result-type contract: a bad ref is data, not an exception."""
     result = ensure_worktree(repo, task_id=1, title="x", base_branch="no-such-branch")
 
@@ -160,7 +165,7 @@ def test_git_failure_is_returned_not_raised(repo):
     assert result.stderr  # git's own explanation, for the page
 
 
-def test_worktree_survives_its_directory_being_deleted(repo):
+def test_worktree_survives_its_directory_being_deleted(repo: Path) -> None:
     """The branch outlives the checkout, so a wiped worktree can re-attach.
 
     `data/` is disposable in a way the branch is not — losing the directory
@@ -191,7 +196,7 @@ def test_worktree_survives_its_directory_being_deleted(repo):
 
 
 @pytest.fixture
-def cloned_repo(tmp_path, monkeypatch):
+def cloned_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """A checkout with an `origin` it can actually fetch from.
 
     A second local repository rather than a mock, so `git fetch` and
@@ -202,7 +207,7 @@ def cloned_repo(tmp_path, monkeypatch):
     origin = tmp_path / "origin"
     origin.mkdir()
 
-    def git(*args: str, cwd=origin) -> None:
+    def git(*args: str, cwd: Path = origin) -> None:
         subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True)
 
     git("init", "-b", "main")
@@ -217,7 +222,7 @@ def cloned_repo(tmp_path, monkeypatch):
     return origin, checkout
 
 
-def _commit_more(origin, name: str) -> None:
+def _commit_more(origin: Path, name: str) -> None:
     (origin / name).write_text("later\n")
     subprocess.run(("git", "add", "."), cwd=origin, check=True, capture_output=True)
     subprocess.run(
@@ -228,7 +233,9 @@ def _commit_more(origin, name: str) -> None:
     )
 
 
-def test_a_worktree_branches_from_a_stale_origin_without_a_fetch(cloned_repo):
+def test_a_worktree_branches_from_a_stale_origin_without_a_fetch(
+    cloned_repo: tuple[Path, Path],
+) -> None:
     """Pinning the trap itself, before pinning its fix."""
     origin, checkout = cloned_repo
     _commit_more(origin, "new.txt")
@@ -239,7 +246,7 @@ def test_a_worktree_branches_from_a_stale_origin_without_a_fetch(cloned_repo):
     assert not (result.path / "new.txt").exists()
 
 
-def test_fetching_first_picks_up_what_origin_has_now(cloned_repo):
+def test_fetching_first_picks_up_what_origin_has_now(cloned_repo: tuple[Path, Path]) -> None:
     origin, checkout = cloned_repo
     _commit_more(origin, "new.txt")
 
@@ -250,7 +257,7 @@ def test_fetching_first_picks_up_what_origin_has_now(cloned_repo):
     assert (result.path / "new.txt").exists()
 
 
-def test_fetch_checkout_is_a_no_op_without_a_remote(repo):
+def test_fetch_checkout_is_a_no_op_without_a_remote(repo: Path) -> None:
     """`clone_project` calls this even for a from-scratch repository in tests."""
     assert isinstance(fetch_checkout(repo), GitOk)
 
@@ -264,7 +271,7 @@ def test_fetch_checkout_is_a_no_op_without_a_remote(repo):
 # 401 — so the helper's quoting is proven against a real git rather than read.
 
 
-def _credential_for(url: str, env: dict[str, str]) -> str:
+def _credential_for(url: str, env: Mapping[str, str]) -> str:
     """What git would hand GitHub for `url`, or its complaint if nothing."""
     answered = subprocess.run(
         ["git", "credential", "fill"],
@@ -277,7 +284,7 @@ def _credential_for(url: str, env: dict[str, str]) -> str:
     return answered.stdout + answered.stderr
 
 
-def test_a_configured_token_is_what_git_sends_to_github(monkeypatch):
+def test_a_configured_token_is_what_git_sends_to_github(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN", "github_pat_abc")
 
     answered = _credential_for("https://github.com/idm23/private", network_environment())
@@ -286,7 +293,7 @@ def test_a_configured_token_is_what_git_sends_to_github(monkeypatch):
     assert "password=github_pat_abc" in answered
 
 
-def test_the_token_is_never_offered_to_anywhere_but_github(monkeypatch):
+def test_the_token_is_never_offered_to_anywhere_but_github(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN", "github_pat_abc")
 
     answered = _credential_for("https://example.com/someone/repo", network_environment())
@@ -294,7 +301,7 @@ def test_the_token_is_never_offered_to_anywhere_but_github(monkeypatch):
     assert "github_pat_abc" not in answered
 
 
-def test_without_a_token_git_refuses_rather_than_prompting(monkeypatch):
+def test_without_a_token_git_refuses_rather_than_prompting(monkeypatch: pytest.MonkeyPatch) -> None:
     """A clone from a web request has nobody to type a password; a prompt is
     a hang until the timeout."""
     monkeypatch.delenv("WORKBENCH_GITHUB_TOKEN", raising=False)
@@ -304,7 +311,9 @@ def test_without_a_token_git_refuses_rather_than_prompting(monkeypatch):
     assert "GIT_CONFIG_COUNT" not in env
 
 
-def test_the_token_stays_out_of_the_clones_own_config(monkeypatch, cloned_repo):
+def test_the_token_stays_out_of_the_clones_own_config(
+    monkeypatch: pytest.MonkeyPatch, cloned_repo: tuple[Path, Path]
+) -> None:
     """An agent works beside the clone, and must not inherit the credential
     just by running `git fetch` there."""
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN", "github_pat_abc")
@@ -317,7 +326,7 @@ def test_the_token_stays_out_of_the_clones_own_config(monkeypatch, cloned_repo):
     assert "credential" not in config
 
 
-def test_a_private_clone_without_a_token_names_the_setting(monkeypatch):
+def test_a_private_clone_without_a_token_names_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("WORKBENCH_GITHUB_TOKEN", raising=False)
     refused = GitFailed(
         "git clone failed (exit 128).",
@@ -330,7 +339,9 @@ def test_a_private_clone_without_a_token_names_the_setting(monkeypatch):
     assert "WORKBENCH_GITHUB_TOKEN_PIVOT_ROBOTS" in explained.message
 
 
-def test_a_shared_token_refused_by_another_owner_names_that_owners_setting(monkeypatch):
+def test_a_shared_token_refused_by_another_owner_names_that_owners_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The likeliest reason the shared token cannot read an organisation's
     repository is that it was minted for a different owner, and no amount of
     re-granting fixes that."""
@@ -343,13 +354,15 @@ def test_a_shared_token_refused_by_another_owner_names_that_owners_setting(monke
     assert "WORKBENCH_GITHUB_TOKEN_PIVOT_ROBOTS" in explained.message
 
 
-def test_a_clone_that_failed_for_another_reason_is_left_alone():
+def test_a_clone_that_failed_for_another_reason_is_left_alone() -> None:
     refused = GitFailed("git clone failed (exit 128).", stderr="fatal: No space left on device")
 
     assert _explain_refusal(refused, "idm23") == refused
 
 
-def test_an_owner_with_its_own_token_is_read_with_that_token(monkeypatch):
+def test_an_owner_with_its_own_token_is_read_with_that_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN", "github_pat_shared")
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN_PIVOT_ROBOTS", "github_pat_pivot")
 
@@ -362,7 +375,9 @@ def test_an_owner_with_its_own_token_is_read_with_that_token(monkeypatch):
     assert "password=github_pat_shared" in other
 
 
-def test_a_fetch_finds_the_owner_from_the_clones_origin(monkeypatch, cloned_repo):
+def test_a_fetch_finds_the_owner_from_the_clones_origin(
+    monkeypatch: pytest.MonkeyPatch, cloned_repo: tuple[Path, Path]
+) -> None:
     """Nothing passes an owner to a fetch; the clone already knows whose it is."""
     from workbench.git import worktrees
 
@@ -387,7 +402,7 @@ def test_a_fetch_finds_the_owner_from_the_clones_origin(monkeypatch, cloned_repo
 # work, so every refusal case here matters as much as the happy path.
 
 
-def test_sync_fast_forwards_a_clean_worktree(cloned_repo):
+def test_sync_fast_forwards_a_clean_worktree(cloned_repo: tuple[Path, Path]) -> None:
     origin, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
     assert isinstance(worktree, WorktreeReady)
@@ -399,7 +414,7 @@ def test_sync_fast_forwards_a_clean_worktree(cloned_repo):
     assert (worktree.path / "new.txt").exists()
 
 
-def test_sync_fetches_first(cloned_repo):
+def test_sync_fetches_first(cloned_repo: tuple[Path, Path]) -> None:
     """Otherwise it would only ever catch up to whatever the last fetch saw."""
     origin, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -411,7 +426,7 @@ def test_sync_fetches_first(cloned_repo):
     assert isinstance(result, Synced)
 
 
-def test_sync_is_a_harmless_no_op_when_already_current(cloned_repo):
+def test_sync_is_a_harmless_no_op_when_already_current(cloned_repo: tuple[Path, Path]) -> None:
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
     assert isinstance(worktree, WorktreeReady)
@@ -419,7 +434,7 @@ def test_sync_is_a_harmless_no_op_when_already_current(cloned_repo):
     assert isinstance(sync_worktree(checkout, worktree.path, "main"), Synced)
 
 
-def test_sync_refuses_a_dirty_worktree(cloned_repo):
+def test_sync_refuses_a_dirty_worktree(cloned_repo: tuple[Path, Path]) -> None:
     """Someone's in-progress work — a button press must never touch it."""
     origin, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -435,7 +450,7 @@ def test_sync_refuses_a_dirty_worktree(cloned_repo):
     assert not (worktree.path / "new.txt").exists()
 
 
-def test_sync_refuses_a_branch_with_its_own_commits(cloned_repo):
+def test_sync_refuses_a_branch_with_its_own_commits(cloned_repo: tuple[Path, Path]) -> None:
     """Not a fast-forward, and forcing it through would risk losing work."""
     origin, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -457,7 +472,7 @@ def test_sync_refuses_a_branch_with_its_own_commits(cloned_repo):
     assert (worktree.path / "own_work.txt").exists()
 
 
-def test_sync_falls_back_to_a_local_only_base(cloned_repo):
+def test_sync_falls_back_to_a_local_only_base(cloned_repo: tuple[Path, Path]) -> None:
     """A base that names another task's own branch, never pushed to origin."""
     _, checkout = cloned_repo
     first = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -498,13 +513,17 @@ def test_sync_falls_back_to_a_local_only_base(cloned_repo):
 # means staging creating worktrees inside production's repository.
 
 
-def test_an_uncloned_project_has_no_checkout(tmp_path, monkeypatch):
+def test_an_uncloned_project_has_no_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
 
     assert local_checkout("idm23", "workbench") is None
 
 
-def test_a_directory_without_git_is_not_a_checkout(tmp_path, monkeypatch):
+def test_a_directory_without_git_is_not_a_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A half-finished clone, or someone's mkdir. Not something to run in."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
     clone_path_for("idm23", "workbench").mkdir(parents=True)
@@ -512,7 +531,7 @@ def test_a_directory_without_git_is_not_a_checkout(tmp_path, monkeypatch):
     assert local_checkout("idm23", "workbench") is None
 
 
-def test_a_real_clone_is_found(tmp_path, monkeypatch):
+def test_a_real_clone_is_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
     path = clone_path_for("idm23", "workbench")
     (path / ".git").mkdir(parents=True)
@@ -520,7 +539,9 @@ def test_a_real_clone_is_found(tmp_path, monkeypatch):
     assert local_checkout("idm23", "workbench") == path
 
 
-def test_each_instance_resolves_its_own_checkout(tmp_path, monkeypatch):
+def test_each_instance_resolves_its_own_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The whole reason this is derived rather than stored.
 
     Two installs share a machine and a database, and must never resolve to each
@@ -546,13 +567,13 @@ def test_each_instance_resolves_its_own_checkout(tmp_path, monkeypatch):
 # push is the first operation in a run that authenticates.
 
 
-def _remote(path, which: str) -> str:
+def _remote(path: Path, which: str) -> str:
     args = ["git", "remote", "get-url"] + (["--push"] if which == "push" else []) + ["origin"]
     return subprocess.run(args, cwd=path, capture_output=True, text=True, check=True).stdout.strip()
 
 
 @pytest.fixture
-def https_checkout(cloned_repo):
+def https_checkout(cloned_repo: tuple[Path, Path]) -> Path:
     """A checkout whose `origin` is a GitHub HTTPS URL, as every real one is."""
     _, checkout = cloned_repo
     subprocess.run(
@@ -564,13 +585,13 @@ def https_checkout(cloned_repo):
     return checkout
 
 
-def test_an_https_remote_gains_an_ssh_push_url(https_checkout):
+def test_an_https_remote_gains_an_ssh_push_url(https_checkout: Path) -> None:
     assert isinstance(ensure_push_remote(https_checkout), GitOk)
 
     assert _remote(https_checkout, "push") == "git@github.com:idm23/workbench.git"
 
 
-def test_the_fetch_url_is_left_alone(https_checkout):
+def test_the_fetch_url_is_left_alone(https_checkout: Path) -> None:
     """The whole point of splitting them. Making fetch SSH too would mean a
     key is needed just to add a public project, which is a worse trade than
     the bug it fixes."""
@@ -579,7 +600,7 @@ def test_the_fetch_url_is_left_alone(https_checkout):
     assert _remote(https_checkout, "fetch") == "https://github.com/idm23/workbench"
 
 
-def test_repairing_is_idempotent(https_checkout):
+def test_repairing_is_idempotent(https_checkout: Path) -> None:
     """It runs on the way into every push, not once at clone time — because
     the clones that need it already exist and nothing re-clones them."""
     ensure_push_remote(https_checkout)
@@ -588,7 +609,7 @@ def test_repairing_is_idempotent(https_checkout):
     assert _remote(https_checkout, "push") == "git@github.com:idm23/workbench.git"
 
 
-def test_an_ssh_remote_is_left_exactly_as_it_is(cloned_repo):
+def test_an_ssh_remote_is_left_exactly_as_it_is(cloned_repo: tuple[Path, Path]) -> None:
     _, checkout = cloned_repo
     subprocess.run(
         ("git", "remote", "set-url", "origin", "git@github.com:someone/other.git"),
@@ -601,7 +622,9 @@ def test_an_ssh_remote_is_left_exactly_as_it_is(cloned_repo):
     assert _remote(checkout, "push") == "git@github.com:someone/other.git"
 
 
-def test_an_owner_with_its_own_token_pushes_over_https(monkeypatch, https_checkout):
+def test_an_owner_with_its_own_token_pushes_over_https(
+    monkeypatch: pytest.MonkeyPatch, https_checkout: Path
+) -> None:
     """The machine's SSH key belongs to one owner's repositories. An owner
     with its own token is reached entirely through it, push included."""
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN_IDM23", "github_pat_abc")
@@ -618,7 +641,9 @@ def test_an_owner_with_its_own_token_pushes_over_https(monkeypatch, https_checko
     assert "github_pat_abc" not in (https_checkout / ".git" / "config").read_text()
 
 
-def test_the_shared_token_alone_leaves_pushing_on_ssh(monkeypatch, https_checkout):
+def test_the_shared_token_alone_leaves_pushing_on_ssh(
+    monkeypatch: pytest.MonkeyPatch, https_checkout: Path
+) -> None:
     """Unchanged for every project that worked before per-owner tokens."""
     monkeypatch.setenv("WORKBENCH_GITHUB_TOKEN", "github_pat_abc")
     monkeypatch.delenv("WORKBENCH_GITHUB_TOKEN_IDM23", raising=False)
@@ -628,7 +653,9 @@ def test_the_shared_token_alone_leaves_pushing_on_ssh(monkeypatch, https_checkou
     assert _remote(https_checkout, "push") == "git@github.com:idm23/workbench.git"
 
 
-def test_a_remote_that_is_not_github_is_refused_rather_than_guessed_at(cloned_repo):
+def test_a_remote_that_is_not_github_is_refused_rather_than_guessed_at(
+    cloned_repo: tuple[Path, Path],
+) -> None:
     """A local path, a self-hosted forge, anything else. Guessing at a push
     URL is how a run pushes somewhere nobody meant it to — and the fixture's
     own `origin` is a directory, so this is the ordinary case in tests."""
@@ -650,11 +677,11 @@ def test_a_remote_that_is_not_github_is_refused_rather_than_guessed_at(cloned_re
 
 
 @pytest.fixture
-def branched_from_staging(cloned_repo):
+def branched_from_staging(cloned_repo: tuple[Path, Path]) -> tuple[Path, Path]:
     """A worktree cut from a base the checkout has no local branch for."""
     origin, checkout = cloned_repo
 
-    def git(*args: str, cwd) -> None:
+    def git(*args: str, cwd: Path) -> None:
         subprocess.run(("git", *args), cwd=cwd, check=True, capture_output=True)
 
     git("branch", "staging", cwd=origin)
@@ -669,7 +696,9 @@ def branched_from_staging(cloned_repo):
     return checkout, result.path
 
 
-def test_a_local_branch_for_the_base_does_not_exist(branched_from_staging):
+def test_a_local_branch_for_the_base_does_not_exist(
+    branched_from_staging: tuple[Path, Path],
+) -> None:
     """The precondition. If this ever stops being true the tests below stop
     testing anything."""
     checkout, _ = branched_from_staging
@@ -681,7 +710,9 @@ def test_a_local_branch_for_the_base_does_not_exist(branched_from_staging):
     assert probe.returncode != 0
 
 
-def test_has_commits_measures_against_the_remote_base(branched_from_staging):
+def test_has_commits_measures_against_the_remote_base(
+    branched_from_staging: tuple[Path, Path],
+) -> None:
     _, worktree = branched_from_staging
     (worktree / "new.py").write_text("x = 1\n")
     subprocess.run(("git", "add", "."), cwd=worktree, check=True, capture_output=True)
@@ -690,7 +721,9 @@ def test_has_commits_measures_against_the_remote_base(branched_from_staging):
     assert has_commits(worktree, "staging") is True
 
 
-def test_diffstat_measures_against_the_remote_base(branched_from_staging):
+def test_diffstat_measures_against_the_remote_base(
+    branched_from_staging: tuple[Path, Path],
+) -> None:
     _, worktree = branched_from_staging
     (worktree / "new.py").write_text("x = 1\n")
     subprocess.run(("git", "add", "."), cwd=worktree, check=True, capture_output=True)
@@ -699,7 +732,9 @@ def test_diffstat_measures_against_the_remote_base(branched_from_staging):
     assert "new.py" in diffstat(worktree, "staging")
 
 
-def test_a_base_that_resolves_to_nothing_is_reported_not_assumed_empty(branched_from_staging):
+def test_a_base_that_resolves_to_nothing_is_reported_not_assumed_empty(
+    branched_from_staging: tuple[Path, Path],
+) -> None:
     """The failure that made this expensive: `no commits` and `could not ask`
     are different answers, and only one of them means there is no work."""
     _, worktree = branched_from_staging
@@ -714,7 +749,7 @@ def test_a_base_that_resolves_to_nothing_is_reported_not_assumed_empty(branched_
 # implementation this deliberately is not.
 
 
-def test_discard_clears_a_dirty_worktree(cloned_repo):
+def test_discard_clears_a_dirty_worktree(cloned_repo: tuple[Path, Path]) -> None:
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
     assert isinstance(worktree, WorktreeReady)
@@ -726,7 +761,7 @@ def test_discard_clears_a_dirty_worktree(cloned_repo):
     assert isinstance(sync_worktree(checkout, worktree.path, "main"), Synced)
 
 
-def test_discard_keeps_the_work_it_took(cloned_repo):
+def test_discard_keeps_the_work_it_took(cloned_repo: tuple[Path, Path]) -> None:
     """`git stash pop` has to bring it all back, or this is just deletion."""
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -740,7 +775,7 @@ def test_discard_keeps_the_work_it_took(cloned_repo):
     assert (worktree.path / "README.md").read_text() == "edited by hand\n"
 
 
-def test_discard_takes_untracked_files_too(cloned_repo):
+def test_discard_takes_untracked_files_too(cloned_repo: tuple[Path, Path]) -> None:
     """An untracked file blocks a sync exactly as a modified one does."""
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -752,7 +787,7 @@ def test_discard_takes_untracked_files_too(cloned_repo):
     assert isinstance(sync_worktree(checkout, worktree.path, "main"), Synced)
 
 
-def test_discard_on_a_clean_worktree_is_not_a_failure(cloned_repo):
+def test_discard_on_a_clean_worktree_is_not_a_failure(cloned_repo: tuple[Path, Path]) -> None:
     """Pressing the button twice is an ordinary thing to do."""
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")
@@ -761,7 +796,7 @@ def test_discard_on_a_clean_worktree_is_not_a_failure(cloned_repo):
     assert isinstance(discard_changes(worktree.path), NothingToDiscard)
 
 
-def test_discard_names_the_stash_it_made(cloned_repo):
+def test_discard_names_the_stash_it_made(cloned_repo: tuple[Path, Path]) -> None:
     """The notice quotes this back, so it has to be a real reference."""
     _, checkout = cloned_repo
     worktree = ensure_worktree(checkout, task_id=1, title="x", base_branch="main")

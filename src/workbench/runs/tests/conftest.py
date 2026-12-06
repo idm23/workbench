@@ -6,17 +6,20 @@ test in a session quietly writes to the first one's database.
 """
 
 import subprocess
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from sqlalchemy.orm import Session
 
 from workbench.database.db import get_engine, get_session_factory, reset_engine
-from workbench.database.models import Base, Project, RunPhase, Task, User
+from workbench.database.models import Base, Project, Run, RunPhase, Task, User
 from workbench.git.worktrees import clone_path_for
 from workbench.runs.store import create_run
 
 
 @pytest.fixture
-def data_dir(tmp_path, monkeypatch):
+def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Point the database, clones, and worktrees at a temporary tree."""
     db_path = tmp_path / "data" / "workbench.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +30,7 @@ def data_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def db(data_dir):
+def db(data_dir: Path) -> Iterator[Session]:
     """The session the runner would actually get, not a lookalike.
 
     Through `get_session_factory()`, which sets `expire_on_commit=False`, and
@@ -45,7 +48,7 @@ def db(data_dir):
 
 
 @pytest.fixture
-def task(db) -> Task:
+def task(db: Session) -> Task:
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -60,7 +63,7 @@ def task(db) -> Task:
 
 
 @pytest.fixture
-def checkout(task):
+def checkout(task: Task) -> Path:
     """A real clone where `local_checkout` will actually find it."""
     path = clone_path_for(task.project.owner, task.project.repo)
     path.mkdir(parents=True)
@@ -78,5 +81,5 @@ def checkout(task):
 
 
 @pytest.fixture
-def run(db, task):
+def run(db: Session, task: Task) -> Run:
     return create_run(db, task, RunPhase.EXECUTE, backend="fake")

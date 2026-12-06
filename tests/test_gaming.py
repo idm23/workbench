@@ -9,6 +9,7 @@ controller.
 """
 
 from dataclasses import dataclass, field
+from typing import Never
 
 import pytest
 
@@ -27,7 +28,7 @@ class Switch:
 
 
 @pytest.fixture
-def switch(monkeypatch) -> Switch:
+def switch(monkeypatch: pytest.MonkeyPatch) -> Switch:
     state = Switch()
 
     def systemctl(*arguments: str) -> bool:
@@ -47,7 +48,7 @@ def switch(monkeypatch) -> Switch:
     return state
 
 
-def test_starting_stops_the_model_server_then_tells_the_head(switch):
+def test_starting_stops_the_model_server_then_tells_the_head(switch: Switch) -> None:
     """The order is the whole claim. Registering first would announce a node
     that still had five gigabytes of weights resident."""
     assert gaming.start() == 0
@@ -57,7 +58,7 @@ def test_starting_stops_the_model_server_then_tells_the_head(switch):
     assert switch.serving is False
 
 
-def test_stopping_starts_the_model_server_and_tells_the_head(switch):
+def test_stopping_starts_the_model_server_and_tells_the_head(switch: Switch) -> None:
     switch.serving = False
 
     assert gaming.stop() == 0
@@ -67,7 +68,9 @@ def test_stopping_starts_the_model_server_and_tells_the_head(switch):
     assert switch.serving is True
 
 
-def test_a_server_that_will_not_let_go_is_a_warning_not_a_failure(monkeypatch, caplog):
+def test_a_server_that_will_not_let_go_is_a_warning_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The game launches on a card with a model still on it — degraded, and
     better than refusing to start the game at all."""
     monkeypatch.setattr(gaming, "_systemctl", lambda *a: False)
@@ -81,7 +84,9 @@ def test_a_server_that_will_not_let_go_is_a_warning_not_a_failure(monkeypatch, c
     assert "short of VRAM" in caplog.text
 
 
-def test_a_server_that_does_not_come_back_still_registers(monkeypatch, caplog):
+def test_a_server_that_does_not_come_back_still_registers(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """A registration saying "still not serving" is the useful thing to send.
     Staying quiet would leave the head believing the node had recovered, and it
     would send it the next run."""
@@ -98,10 +103,12 @@ def test_a_server_that_does_not_come_back_still_registers(monkeypatch, caplog):
     assert "stays withdrawn" in caplog.text
 
 
-def test_systemctl_that_cannot_be_run_at_all_is_survivable(monkeypatch, caplog):
+def test_systemctl_that_cannot_be_run_at_all_is_survivable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """No traceback in front of somebody at a television."""
 
-    def missing(*args, **kwargs):
+    def missing(*args: object, **kwargs: object) -> Never:
         raise OSError("no systemctl here")
 
     monkeypatch.setattr(gaming.subprocess, "run", missing)
@@ -112,7 +119,9 @@ def test_systemctl_that_cannot_be_run_at_all_is_survivable(monkeypatch, caplog):
     assert "Could not run" in caplog.text
 
 
-def test_a_refusing_systemctl_is_reported_with_what_it_said(monkeypatch, caplog):
+def test_a_refusing_systemctl_is_reported_with_what_it_said(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     class Refused:
         returncode = 1
         stdout = ""
@@ -127,7 +136,7 @@ def test_a_refusing_systemctl_is_reported_with_what_it_said(monkeypatch, caplog)
 
 
 @pytest.mark.parametrize("action", ["start", "stop"])
-def test_the_module_is_reachable_as_a_command(monkeypatch, action):
+def test_the_module_is_reachable_as_a_command(monkeypatch: pytest.MonkeyPatch, action: str) -> None:
     """This is how the unit invokes it, so it is worth one assertion."""
     called = []
     monkeypatch.setattr(gaming, "start", lambda: called.append("start") or 0)
@@ -137,6 +146,6 @@ def test_the_module_is_reachable_as_a_command(monkeypatch, action):
     assert called == [action]
 
 
-def test_an_unknown_action_is_refused(monkeypatch):
+def test_an_unknown_action_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit):
         gaming.main(["pause"])

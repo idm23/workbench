@@ -12,7 +12,7 @@ state, which keeps the app free of session middleware and a signing secret.
 import socket
 from functools import cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, TypedDict
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
@@ -59,7 +59,7 @@ from workbench.database.models import (
     TaskStatus,
     User,
 )
-from workbench.doctor import page_warnings
+from workbench.doctor import PageWarning, page_warnings
 from workbench.git.github import (
     InvalidReference,
     RepoMetadata,
@@ -79,6 +79,7 @@ from workbench.git.worktrees import (
     local_checkout,
     sync_worktree,
 )
+from workbench.jsontypes import json_list, json_object, json_str
 from workbench.nodes import is_screen, known_nodes, play_on, stop_on, streaming_states
 from workbench.notifications import devices_for, forget, send_test, set_enabled, subscribe
 from workbench.rendering import render_markdown
@@ -104,7 +105,7 @@ from workbench.runs.lifecycle import (
     start_conversation,
     start_run,
 )
-from workbench.runs.rate_limits import latest_readings
+from workbench.runs.rate_limits import RateLimitReading, latest_readings
 from workbench.runs.store import append_event, append_input, finish_run
 from workbench.runs.stream import fetch_events, parse_last_event_id, stream
 from workbench.services import active_shells, running_services
@@ -155,7 +156,14 @@ MAX_RENDERED_EVENTS = 500
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def _shared(db: Session) -> dict:
+class PageContext(TypedDict):
+    """What every page's template is given, whatever else it shows."""
+
+    rate_limits: list[RateLimitReading]
+    warnings: tuple[PageWarning, ...]
+
+
+def _shared(db: Session) -> PageContext:
     """Context every page gets.
 
     The rate-limit panel is on every page rather than on a run's own because
@@ -1046,14 +1054,15 @@ def approve_plan(db: DbSession, run_id: int) -> RedirectResponse:
     if run.phase is not RunPhase.PLAN or run.status is not RunStatus.AWAITING_REVIEW:
         return _redirect(target, error=f"Run {run_id} has no plan awaiting approval.")
 
-    proposed = (run.proposed_subtasks or {}).get("subtasks", [])
+    subtasks = json_object(run.proposed_subtasks).get("subtasks")
+    proposed = [json_object(subtask) for subtask in json_list(subtasks)]
     if proposed:
         for subtask in proposed:
             create_subtask(
                 db,
                 task,
-                title=subtask["title"],
-                body=subtask.get("body"),
+                title=json_str(subtask.get("title")),
+                body=json_str(subtask.get("body")) or None,
                 ready_to_execute=bool(subtask.get("ready_to_execute")),
             )
         finish_run(db, run, RunStatus.SUCCEEDED)

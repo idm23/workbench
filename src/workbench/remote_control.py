@@ -27,6 +27,7 @@ import logging
 import os
 import pty
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from workbench.agents.claude import cli_config_file, remote_control_argv, skip_first_run_setup
@@ -56,7 +57,7 @@ def _enter_project(project_id: int) -> str | None:
     return spec.name
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     configure_console_logging()
     args = sys.argv[1:] if argv is None else argv
 

@@ -13,6 +13,7 @@ worked last, then each one in order, and writes down which answered.
 """
 
 import logging
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -238,7 +239,7 @@ def stop_on(screen: Node) -> list[str]:
 STREAM_STATE_TIMEOUT_SECONDS = 0.5
 
 
-def _streaming_at(addresses: list[str]) -> bool | None:
+def _streaming_at(addresses: Sequence[str]) -> bool | None:
     for address in addresses:
         try:
             response = httpx.get(
@@ -257,7 +258,7 @@ def _streaming_at(addresses: list[str]) -> bool | None:
     return None
 
 
-def streaming_states(nodes: list[Node]) -> dict[int, bool | None]:
+def streaming_states(nodes: Sequence[Node]) -> dict[int, bool | None]:
     """Whether each screen among these nodes is showing a stream right now.
 
     True or False when the node said so, None when it could not be asked - in

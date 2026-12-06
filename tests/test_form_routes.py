@@ -18,6 +18,7 @@ imported into `app.py`, matching how `test_run_routes.py` patches
 `local_checkout`/`sync_worktree`.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ from workbench.git.worktrees import Cloned, GitFailed
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     """A temporary database, seeded with one user, one project, and one task."""
     db_path = tmp_path / "data" / "test.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,7 +41,7 @@ def session(tmp_path, monkeypatch):
     engine = make_engine(f"sqlite+pysqlite:///{db_path}")
     Base.metadata.create_all(engine)
 
-    def override():
+    def override() -> Iterator[Session]:
         db = Session(engine)
         try:
             yield db
@@ -64,26 +65,26 @@ def session(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client(session):
+def client(session: Session) -> TestClient:
     return TestClient(app, follow_redirects=False)
 
 
-def a_user(session) -> User:
+def a_user(session: Session) -> User:
     return session.query(User).one()
 
 
-def a_project(session) -> Project:
+def a_project(session: Session) -> Project:
     return session.query(Project).one()
 
 
-def a_task(session, title="Write the runner") -> Task:
+def a_task(session: Session, title: str = "Write the runner") -> Task:
     return session.query(Task).filter_by(title=title).one()
 
 
 # --- Creating a user ---------------------------------------------------------
 
 
-def test_creating_a_user_redirects_home(client, session):
+def test_creating_a_user_redirects_home(client: TestClient, session: Session) -> None:
     response = client.post("/users", data={"name": "grace"})
 
     assert response.status_code == 303
@@ -91,20 +92,20 @@ def test_creating_a_user_redirects_home(client, session):
     assert session.query(User).filter_by(name="grace").one()
 
 
-def test_a_users_name_is_trimmed(client, session):
+def test_a_users_name_is_trimmed(client: TestClient, session: Session) -> None:
     client.post("/users", data={"name": "  grace  "})
 
     assert session.query(User).filter_by(name="grace").one()
 
 
-def test_a_blank_name_is_refused(client, session):
+def test_a_blank_name_is_refused(client: TestClient, session: Session) -> None:
     response = client.post("/users", data={"name": "   "})
 
     assert "Enter+a+name" in response.headers["location"]
     assert session.query(User).filter_by(name="").count() == 0
 
 
-def test_a_duplicate_name_is_refused(client, session):
+def test_a_duplicate_name_is_refused(client: TestClient, session: Session) -> None:
     a_user(session)  # "ian", seeded by the fixture
 
     response = client.post("/users", data={"name": "ian"})
@@ -116,7 +117,9 @@ def test_a_duplicate_name_is_refused(client, session):
 # --- Adding a project ---------------------------------------------------------
 
 
-def test_adding_a_project_with_metadata(client, session, monkeypatch):
+def test_adding_a_project_with_metadata(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         "workbench.app.fetch_repo_metadata",
         lambda ref, token: RepoMetadata(description="A tool.", default_branch="main"),
@@ -133,7 +136,9 @@ def test_adding_a_project_with_metadata(client, session, monkeypatch):
     assert project.default_branch == "main"
 
 
-def test_an_invalid_reference_is_refused_without_a_network_call(client, session):
+def test_an_invalid_reference_is_refused_without_a_network_call(
+    client: TestClient, session: Session
+) -> None:
     user = a_user(session)
 
     response = client.post(f"/users/{user.id}/projects", data={"reference": "not a repo"})
@@ -142,7 +147,9 @@ def test_an_invalid_reference_is_refused_without_a_network_call(client, session)
     assert session.query(Project).filter_by(owner="not a repo").count() == 0
 
 
-def test_a_repo_github_reports_missing_is_refused(client, session, monkeypatch):
+def test_a_repo_github_reports_missing_is_refused(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         "workbench.app.fetch_repo_metadata",
         lambda ref, token: RepoNotFound(
@@ -157,7 +164,9 @@ def test_a_repo_github_reports_missing_is_refused(client, session, monkeypatch):
     assert session.query(Project).filter_by(repo="hello").count() == 0
 
 
-def test_an_unavailable_lookup_still_saves_the_project(client, session, monkeypatch):
+def test_an_unavailable_lookup_still_saves_the_project(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         "workbench.app.fetch_repo_metadata",
         lambda ref, token: RepoLookupUnavailable(message="GitHub is rate-limiting us."),
@@ -173,7 +182,9 @@ def test_an_unavailable_lookup_still_saves_the_project(client, session, monkeypa
     assert "without+details" in response.headers["location"]
 
 
-def test_a_duplicate_project_is_refused(client, session, monkeypatch):
+def test_a_duplicate_project_is_refused(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         "workbench.app.fetch_repo_metadata",
         lambda ref, token: RepoMetadata(description=None, default_branch=None),
@@ -186,7 +197,7 @@ def test_a_duplicate_project_is_refused(client, session, monkeypatch):
     assert session.query(Project).filter_by(repo="workbench").count() == 1
 
 
-def test_adding_a_project_to_a_missing_user_is_a_404(client, session):
+def test_adding_a_project_to_a_missing_user_is_a_404(client: TestClient, session: Session) -> None:
     response = client.post("/users/9999/projects", data={"reference": "octocat/hello"})
 
     assert response.status_code == 404
@@ -195,7 +206,7 @@ def test_adding_a_project_to_a_missing_user_is_a_404(client, session):
 # --- Adding a task -------------------------------------------------------------
 
 
-def test_adding_a_top_level_task(client, session):
+def test_adding_a_top_level_task(client: TestClient, session: Session) -> None:
     project = a_project(session)
 
     response = client.post(f"/projects/{project.id}/tasks", data={"title": "New task"})
@@ -206,7 +217,7 @@ def test_adding_a_top_level_task(client, session):
     assert task.parent_id is None
 
 
-def test_adding_a_task_with_a_body(client, session):
+def test_adding_a_task_with_a_body(client: TestClient, session: Session) -> None:
     project = a_project(session)
 
     client.post(
@@ -218,7 +229,7 @@ def test_adding_a_task_with_a_body(client, session):
     assert task.body == "Some detail."
 
 
-def test_a_blank_task_title_is_refused(client, session):
+def test_a_blank_task_title_is_refused(client: TestClient, session: Session) -> None:
     project = a_project(session)
 
     response = client.post(f"/projects/{project.id}/tasks", data={"title": "   "})
@@ -227,7 +238,7 @@ def test_a_blank_task_title_is_refused(client, session):
     assert session.query(Task).filter_by(title="").count() == 0
 
 
-def test_adding_a_subtask(client, session):
+def test_adding_a_subtask(client: TestClient, session: Session) -> None:
     project = a_project(session)
     parent = a_task(session)
 
@@ -241,7 +252,7 @@ def test_adding_a_subtask(client, session):
     assert child.parent_id == parent.id
 
 
-def test_a_parent_from_another_project_is_refused(client, session):
+def test_a_parent_from_another_project_is_refused(client: TestClient, session: Session) -> None:
     other = Project(
         user_id=a_user(session).id,
         owner="idm23",
@@ -261,7 +272,7 @@ def test_a_parent_from_another_project_is_refused(client, session):
     assert session.query(Task).filter_by(title="Sneaky").count() == 0
 
 
-def test_adding_a_task_to_a_missing_project_is_a_404(client, session):
+def test_adding_a_task_to_a_missing_project_is_a_404(client: TestClient, session: Session) -> None:
     response = client.post("/projects/9999/tasks", data={"title": "New task"})
 
     assert response.status_code == 404
@@ -270,7 +281,7 @@ def test_adding_a_task_to_a_missing_project_is_a_404(client, session):
 # --- Changing a task's status --------------------------------------------------
 
 
-def test_setting_a_valid_status(client, session):
+def test_setting_a_valid_status(client: TestClient, session: Session) -> None:
     task = a_task(session)
 
     response = client.post(f"/tasks/{task.id}/status", data={"new_status": "done"})
@@ -281,7 +292,7 @@ def test_setting_a_valid_status(client, session):
     assert task.status is TaskStatus.DONE
 
 
-def test_an_invalid_status_is_rejected_readably(client, session):
+def test_an_invalid_status_is_rejected_readably(client: TestClient, session: Session) -> None:
     task = a_task(session)
 
     response = client.post(f"/tasks/{task.id}/status", data={"new_status": "sideways"})
@@ -291,7 +302,9 @@ def test_an_invalid_status_is_rejected_readably(client, session):
     assert task.status is TaskStatus.OPEN
 
 
-def test_setting_the_status_of_a_missing_task_is_a_404(client, session):
+def test_setting_the_status_of_a_missing_task_is_a_404(
+    client: TestClient, session: Session
+) -> None:
     response = client.post("/tasks/9999/status", data={"new_status": "done"})
 
     assert response.status_code == 404
@@ -300,7 +313,7 @@ def test_setting_the_status_of_a_missing_task_is_a_404(client, session):
 # --- Deleting a task ------------------------------------------------------------
 
 
-def test_deleting_a_task(client, session):
+def test_deleting_a_task(client: TestClient, session: Session) -> None:
     task = a_task(session)
     project_id = task.project_id
 
@@ -313,7 +326,7 @@ def test_deleting_a_task(client, session):
     assert session.query(Task).filter_by(id=task.id).count() == 0
 
 
-def test_deleting_a_parent_removes_its_children(client, session):
+def test_deleting_a_parent_removes_its_children(client: TestClient, session: Session) -> None:
     parent = a_task(session)
     child = Task(project_id=parent.project_id, parent_id=parent.id, title="A child")
     session.add(child)
@@ -326,10 +339,12 @@ def test_deleting_a_parent_removes_its_children(client, session):
     assert session.query(Task).filter_by(id=child_id).count() == 0
 
 
-def test_deleting_a_task_with_a_worktree_removes_it(client, session, monkeypatch, tmp_path):
+def test_deleting_a_task_with_a_worktree_removes_it(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    calls: list[tuple] = []
+    calls: list[tuple[Path, Path]] = []
     monkeypatch.setattr("workbench.tasks.store.local_checkout", lambda *_: checkout)
     monkeypatch.setattr(
         "workbench.tasks.store.remove_worktree",
@@ -347,11 +362,11 @@ def test_deleting_a_task_with_a_worktree_removes_it(client, session, monkeypatch
 
 
 def test_deleting_a_task_with_no_worktree_does_not_touch_one(
-    client, session, monkeypatch, tmp_path
-):
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
-    calls: list[tuple] = []
+    calls: list[tuple[Path, Path]] = []
     monkeypatch.setattr("workbench.tasks.store.local_checkout", lambda *_: checkout)
     monkeypatch.setattr(
         "workbench.tasks.store.remove_worktree",
@@ -364,7 +379,7 @@ def test_deleting_a_task_with_no_worktree_does_not_touch_one(
     assert calls == []
 
 
-def test_deleting_a_missing_task_is_a_404(client, session):
+def test_deleting_a_missing_task_is_a_404(client: TestClient, session: Session) -> None:
     response = client.post("/tasks/9999/delete")
 
     assert response.status_code == 404
@@ -373,7 +388,9 @@ def test_deleting_a_missing_task_is_a_404(client, session):
 # --- Cloning a project ----------------------------------------------------------
 
 
-def test_cloning_a_project(client, session, monkeypatch, tmp_path):
+def test_cloning_a_project(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     cloned_to = tmp_path / "clone"
     monkeypatch.setattr("workbench.app.clone_project", lambda *a, **k: Cloned(cloned_to))
     project = a_project(session)
@@ -385,7 +402,9 @@ def test_cloning_a_project(client, session, monkeypatch, tmp_path):
     assert "Cloned+to" in response.headers["location"]
 
 
-def test_a_failed_clone_shows_the_reason(client, session, monkeypatch):
+def test_a_failed_clone_shows_the_reason(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         "workbench.app.clone_project",
         lambda *a, **k: GitFailed(message="Clone failed.", stderr="repository not found"),
@@ -398,13 +417,13 @@ def test_a_failed_clone_shows_the_reason(client, session, monkeypatch):
     assert "repository+not+found" in response.headers["location"]
 
 
-def test_cloning_a_missing_project_is_a_404(client, session):
+def test_cloning_a_missing_project_is_a_404(client: TestClient, session: Session) -> None:
     response = client.post("/projects/9999/clone")
 
     assert response.status_code == 404
 
 
-def test_a_setup_command_can_be_set_from_the_page(client, session):
+def test_a_setup_command_can_be_set_from_the_page(client: TestClient, session: Session) -> None:
     """It existed in the schema and nothing could set it — so on this project an
     agent could never run the tests it was asked to run."""
     project = a_project(session)
@@ -418,7 +437,7 @@ def test_a_setup_command_can_be_set_from_the_page(client, session):
     assert project.setup_command == "uv sync --frozen"
 
 
-def test_clearing_the_setup_command_stores_none(client, session):
+def test_clearing_the_setup_command_stores_none(client: TestClient, session: Session) -> None:
     project = a_project(session)
     project.setup_command = "make deps"
     session.commit()
@@ -429,7 +448,9 @@ def test_clearing_the_setup_command_stores_none(client, session):
     assert project.setup_command is None
 
 
-def test_the_page_shows_the_setup_command(client, session, monkeypatch, tmp_path):
+def test_the_page_shows_the_setup_command(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     # The agent panel only renders for a project cloned on this machine.
     monkeypatch.setattr("workbench.app.local_checkout", lambda *_: tmp_path)
     project = a_project(session)
@@ -442,11 +463,11 @@ def test_the_page_shows_the_setup_command(client, session, monkeypatch, tmp_path
     assert 'value="uv sync --frozen"' in page
 
 
-def test_setting_up_a_missing_project_is_a_404(client, session):
+def test_setting_up_a_missing_project_is_a_404(client: TestClient, session: Session) -> None:
     assert client.post("/projects/999/setup", data={"setup_command": "x"}).status_code == 404
 
 
-def test_allowed_agents_can_be_set_from_the_page(client, session):
+def test_allowed_agents_can_be_set_from_the_page(client: TestClient, session: Session) -> None:
     project = a_project(session)
 
     response = client.post(
@@ -459,7 +480,7 @@ def test_allowed_agents_can_be_set_from_the_page(client, session):
     assert project.allowed_agents == ["claude:ian@example.com", "local"]
 
 
-def test_clearing_allowed_agents_stores_none(client, session):
+def test_clearing_allowed_agents_stores_none(client: TestClient, session: Session) -> None:
     project = a_project(session)
     project.allowed_agents = ["claude"]
     session.commit()
@@ -470,5 +491,7 @@ def test_clearing_allowed_agents_stores_none(client, session):
     assert project.allowed_agents is None
 
 
-def test_setting_allowed_agents_on_a_missing_project_is_a_404(client, session):
+def test_setting_allowed_agents_on_a_missing_project_is_a_404(
+    client: TestClient, session: Session
+) -> None:
     assert client.post("/projects/999/agents", data={"allowed_agents": "x"}).status_code == 404

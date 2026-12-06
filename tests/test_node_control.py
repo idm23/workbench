@@ -9,16 +9,20 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Iterator, Sequence
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from workbench import node_control
+from workbench.agents.tests.helpers import text_at
 from workbench.config import CLIENT_UNIT_NAME, steam_up_unit_name
+from workbench.jsontypes import JsonObject
 
 
 @pytest.fixture
-def node(tmp_path, monkeypatch):
+def node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
     monkeypatch.setenv("WORKBENCH_ROLE", "node")
     monkeypatch.setenv("WORKBENCH_GAMING_USER", "ian")
@@ -32,7 +36,9 @@ def node(tmp_path, monkeypatch):
     return calls
 
 
-def test_a_client_starts_and_stops_its_stream(node, monkeypatch):
+def test_a_client_starts_and_stops_its_stream(
+    node: Sequence[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "client")
 
     assert node_control.press("start")["ok"]
@@ -40,7 +46,9 @@ def test_a_client_starts_and_stops_its_stream(node, monkeypatch):
     assert node == [("start", CLIENT_UNIT_NAME), ("stop", CLIENT_UNIT_NAME)]
 
 
-def test_a_gaming_node_starts_steam_and_never_stops_it(node, monkeypatch):
+def test_a_gaming_node_starts_steam_and_never_stops_it(
+    node: Sequence[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Stopping Steam would end a game somebody is in the middle of."""
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "inference,gaming")
 
@@ -50,7 +58,9 @@ def test_a_gaming_node_starts_steam_and_never_stops_it(node, monkeypatch):
     assert node == [("start", f"{steam_up_unit_name()}.service")]
 
 
-def test_a_node_that_is_both_starts_steam_before_the_stream(node, monkeypatch):
+def test_a_node_that_is_both_starts_steam_before_the_stream(
+    node: Sequence[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "gaming,client")
 
     node_control.press("start")
@@ -58,7 +68,9 @@ def test_a_node_that_is_both_starts_steam_before_the_stream(node, monkeypatch):
     assert node == [("start", f"{steam_up_unit_name()}.service"), ("start", CLIENT_UNIT_NAME)]
 
 
-def test_a_failure_is_reported_and_the_rest_still_tried(node, monkeypatch):
+def test_a_failure_is_reported_and_the_rest_still_tried(
+    node: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "gaming,client")
     monkeypatch.setattr(
         node_control,
@@ -74,7 +86,7 @@ def test_a_failure_is_reported_and_the_rest_still_tried(node, monkeypatch):
 
 
 @pytest.fixture
-def listening(node, monkeypatch):
+def listening(node: Sequence[tuple[str, str]], monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "client")
     server = ThreadingHTTPServer(("127.0.0.1", 0), node_control.Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -83,7 +95,7 @@ def listening(node, monkeypatch):
     server.server_close()
 
 
-def _post(url: str) -> tuple[int, dict]:
+def _post(url: str) -> tuple[int, JsonObject]:
     request = urllib.request.Request(url, data=b"", method="POST")
     try:
         with urllib.request.urlopen(request, timeout=5) as answer:
@@ -93,7 +105,7 @@ def _post(url: str) -> tuple[int, dict]:
             return error.code, json.loads(error.read())
 
 
-def test_the_listener_presses_a_button(listening, node):
+def test_the_listener_presses_a_button(listening: str, node: Sequence[tuple[str, str]]) -> None:
     status, body = _post(f"{listening}/stream/start")
 
     assert status == 200 and body["ok"]
@@ -101,23 +113,27 @@ def test_the_listener_presses_a_button(listening, node):
 
 
 @pytest.mark.parametrize("path", ["/stream/restart", "/stream/../stream/start", "/other/start"])
-def test_anything_else_is_refused_and_runs_nothing(listening, node, path):
+def test_anything_else_is_refused_and_runs_nothing(
+    listening: str, node: Sequence[tuple[str, str]], path: str
+) -> None:
     status, _ = _post(f"{listening}{path}")
 
     assert status == 404
     assert node == []
 
 
-def test_a_node_with_nothing_to_stream_says_so(listening, node, monkeypatch):
+def test_a_node_with_nothing_to_stream_says_so(
+    listening: str, node: Sequence[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "inference")
 
     status, body = _post(f"{listening}/stream/start")
 
     assert status == 409
-    assert "nothing to stream" in body["failed"][0]
+    assert "nothing to stream" in text_at(body, "failed", 0)
 
 
-def _get(url: str) -> tuple[int, dict]:
+def _get(url: str) -> tuple[int, JsonObject]:
     try:
         with urllib.request.urlopen(url, timeout=5) as answer:
             return answer.status, json.loads(answer.read())
@@ -127,7 +143,7 @@ def _get(url: str) -> tuple[int, dict]:
 
 
 class _Finished:
-    def __init__(self, stdout: str):
+    def __init__(self, stdout: str) -> None:
         self.stdout = stdout
 
 
@@ -136,8 +152,12 @@ class _Finished:
     [("active\n", True), ("activating\n", True), ("inactive\n", False), ("failed\n", False)],
 )
 def test_the_listener_says_whether_the_stream_is_on(
-    listening, node, monkeypatch, systemd_says, streaming
-):
+    listening: str,
+    node: Sequence[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    systemd_says: str,
+    streaming: bool,
+) -> None:
     asked: list[list[str]] = []
     monkeypatch.setattr(
         node_control.subprocess,
@@ -154,7 +174,9 @@ def test_the_listener_says_whether_the_stream_is_on(
     assert node == []
 
 
-def test_a_node_with_no_screen_cannot_say_it_is_streaming(listening, monkeypatch):
+def test_a_node_with_no_screen_cannot_say_it_is_streaming(
+    listening: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_CAPABILITIES", "inference")
     monkeypatch.setattr(
         node_control.subprocess, "run", lambda *a, **k: pytest.fail("asked systemd")
@@ -164,7 +186,7 @@ def test_a_node_with_no_screen_cannot_say_it_is_streaming(listening, monkeypatch
 
 
 @pytest.mark.parametrize("path", ["/stream/start", "/", "/stream?unit=sshd"])
-def test_no_other_read_exists(listening, node, path):
+def test_no_other_read_exists(listening: str, node: Sequence[tuple[str, str]], path: str) -> None:
     status, _ = _get(f"{listening}{path}")
 
     assert status == 404

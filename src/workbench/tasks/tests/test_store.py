@@ -4,6 +4,9 @@ These exist so the HTML forms and the JSON API cannot drift, which makes their
 behaviour worth pinning here rather than in either caller's tests.
 """
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from sqlalchemy.orm import Session
 
@@ -21,7 +24,7 @@ from workbench.tasks.store import branch_choices_for, descendants
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -31,7 +34,7 @@ def session(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def project(session) -> Project:
+def project(session: Session) -> Project:
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -43,7 +46,7 @@ def project(session) -> Project:
     return project
 
 
-def test_a_new_task_starts_open_at_the_top(session, project):
+def test_a_new_task_starts_open_at_the_top(session: Session, project: Project) -> None:
     task = create_task(session, project, title="Do the thing")
 
     assert isinstance(task, Task)
@@ -52,7 +55,7 @@ def test_a_new_task_starts_open_at_the_top(session, project):
     assert task.position == 0
 
 
-def test_titles_and_bodies_are_trimmed(session, project):
+def test_titles_and_bodies_are_trimmed(session: Session, project: Project) -> None:
     task = create_task(session, project, title="  padded  ", body="  detail  ")
 
     assert isinstance(task, Task)
@@ -60,7 +63,7 @@ def test_titles_and_bodies_are_trimmed(session, project):
     assert task.body == "detail"
 
 
-def test_an_empty_body_is_stored_as_null(session, project):
+def test_an_empty_body_is_stored_as_null(session: Session, project: Project) -> None:
     """So the template can ask `if task.body` rather than comparing strings."""
     task = create_task(session, project, title="No detail", body="   ")
 
@@ -68,7 +71,7 @@ def test_an_empty_body_is_stored_as_null(session, project):
     assert task.body is None
 
 
-def test_position_increments_within_the_sibling_group(session, project):
+def test_position_increments_within_the_sibling_group(session: Session, project: Project) -> None:
     first = create_task(session, project, title="first")
     second = create_task(session, project, title="second")
     assert isinstance(first, Task) and isinstance(second, Task)
@@ -76,7 +79,9 @@ def test_position_increments_within_the_sibling_group(session, project):
     assert [first.position, second.position] == [0, 1]
 
 
-def test_a_subtask_is_positioned_among_its_siblings_not_the_project(session, project):
+def test_a_subtask_is_positioned_among_its_siblings_not_the_project(
+    session: Session, project: Project
+) -> None:
     """Otherwise a new sub-task jumps to the bottom of the whole tree."""
     parent = create_task(session, project, title="parent")
     create_task(session, project, title="noise")
@@ -89,7 +94,7 @@ def test_a_subtask_is_positioned_among_its_siblings_not_the_project(session, pro
     assert child.position == 0
 
 
-def test_a_parent_from_another_project_is_refused(session, project):
+def test_a_parent_from_another_project_is_refused(session: Session, project: Project) -> None:
     other = Project(
         user=User(name="jake"),
         owner="idm23",
@@ -106,11 +111,11 @@ def test_a_parent_from_another_project_is_refused(session, project):
     assert isinstance(result, WrongProject)
 
 
-def test_a_missing_parent_is_refused(session, project):
+def test_a_missing_parent_is_refused(session: Session, project: Project) -> None:
     assert isinstance(create_task(session, project, title="x", parent_id=9999), WrongProject)
 
 
-def test_status_changes_persist(session, project):
+def test_status_changes_persist(session: Session, project: Project) -> None:
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -122,14 +127,14 @@ def test_status_changes_persist(session, project):
     assert reloaded.status is TaskStatus.DONE
 
 
-def test_deleting_returns_the_title_for_the_message(session, project):
+def test_deleting_returns_the_title_for_the_message(session: Session, project: Project) -> None:
     task = create_task(session, project, title="Ship it")
     assert isinstance(task, Task)
 
     assert delete_task(session, task) == "Ship it"
 
 
-def test_deleting_takes_the_children(session, project):
+def test_deleting_takes_the_children(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     create_task(session, project, title="child", parent_id=parent.id)
@@ -139,7 +144,9 @@ def test_deleting_takes_the_children(session, project):
     assert session.query(Task).count() == 0
 
 
-def test_descendants_is_depth_first_and_includes_the_task(session, project):
+def test_descendants_is_depth_first_and_includes_the_task(
+    session: Session, project: Project
+) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -153,7 +160,9 @@ def test_descendants_is_depth_first_and_includes_the_task(session, project):
 # --- Archiving ----------------------------------------------------------
 
 
-def test_archiving_returns_the_title_and_sets_a_timestamp(session, project):
+def test_archiving_returns_the_title_and_sets_a_timestamp(
+    session: Session, project: Project
+) -> None:
     task = create_task(session, project, title="Ship it")
     assert isinstance(task, Task)
 
@@ -161,7 +170,7 @@ def test_archiving_returns_the_title_and_sets_a_timestamp(session, project):
     assert task.archived_at is not None
 
 
-def test_archiving_takes_the_whole_subtree(session, project):
+def test_archiving_takes_the_whole_subtree(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -174,7 +183,7 @@ def test_archiving_takes_the_whole_subtree(session, project):
     assert child.archived_at is not None
 
 
-def test_archiving_does_not_touch_status(session, project):
+def test_archiving_does_not_touch_status(session: Session, project: Project) -> None:
     """Archiving is orthogonal to status — it changes what the project page
     shows, not what the task's own state is."""
     task = create_task(session, project, title="x")
@@ -186,7 +195,7 @@ def test_archiving_does_not_touch_status(session, project):
     assert task.status is TaskStatus.DONE
 
 
-def test_unarchiving_restores_the_same_subtree(session, project):
+def test_unarchiving_restores_the_same_subtree(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -202,7 +211,7 @@ def test_unarchiving_restores_the_same_subtree(session, project):
 # --- Branch choices for the origin picker -----------------------------------
 
 
-def test_branch_choices_finds_a_branched_sibling(session, project):
+def test_branch_choices_finds_a_branched_sibling(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -214,7 +223,7 @@ def test_branch_choices_finds_a_branched_sibling(session, project):
     assert branch_choices_for(sibling) == [other]
 
 
-def test_branch_choices_excludes_the_task_itself(session, project):
+def test_branch_choices_excludes_the_task_itself(session: Session, project: Project) -> None:
     task = create_task(session, project, title="solo")
     assert isinstance(task, Task)
     task.branch = "workbench/task-1-solo"
@@ -223,7 +232,7 @@ def test_branch_choices_excludes_the_task_itself(session, project):
     assert branch_choices_for(task) == []
 
 
-def test_branch_choices_excludes_unbranched_tasks(session, project):
+def test_branch_choices_excludes_unbranched_tasks(session: Session, project: Project) -> None:
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -233,7 +242,7 @@ def test_branch_choices_excludes_unbranched_tasks(session, project):
     assert branch_choices_for(sibling) == []
 
 
-def test_branch_choices_ignores_a_different_tree(session, project):
+def test_branch_choices_ignores_a_different_tree(session: Session, project: Project) -> None:
     tree_a = create_task(session, project, title="tree a")
     assert isinstance(tree_a, Task)
     task = create_task(session, project, title="task in tree a", parent_id=tree_a.id)
@@ -247,7 +256,7 @@ def test_branch_choices_ignores_a_different_tree(session, project):
     assert branch_choices_for(task) == []
 
 
-def test_branch_choices_excludes_an_archived_task(session, project):
+def test_branch_choices_excludes_an_archived_task(session: Session, project: Project) -> None:
     """Archiving means putting a task away; offering its branch as a place
     for new work to start undoes exactly that."""
     parent = create_task(session, project, title="parent")
