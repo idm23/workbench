@@ -9,6 +9,10 @@ all of which would be silently wrong on a machine that has one.
 
 import os
 import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -29,12 +33,14 @@ from workbench.runs.executors import (
 
 
 @pytest.fixture
-def systemctl(monkeypatch):
+def systemctl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[list[str]], dict[str, tuple[int, str]]]:
     """Record every systemctl invocation, and script its replies."""
     calls: list[list[str]] = []
     replies: dict[str, tuple[int, str]] = {}
 
-    def fake_run(argv, **_):
+    def fake_run(argv: Sequence[str], **_: object) -> subprocess.CompletedProcess[str]:
         calls.append(list(argv))
         code, out = replies.get(argv[1], (0, ""))
         return subprocess.CompletedProcess(argv, code, stdout=out, stderr="")
@@ -46,7 +52,9 @@ def systemctl(monkeypatch):
 # --- The systemd executor --------------------------------------------------
 
 
-def test_a_run_is_started_as_its_own_unit(systemctl):
+def test_a_run_is_started_as_its_own_unit(
+    systemctl: tuple[Sequence[Sequence[str]], Mapping[str, tuple[int, str]]],
+) -> None:
     calls, _ = systemctl
 
     result = SystemdUnitExecutor().start(42)
@@ -56,7 +64,9 @@ def test_a_run_is_started_as_its_own_unit(systemctl):
     assert calls[0] == ["systemctl", "start", "--no-block", run_unit_name(42)]
 
 
-def test_starting_does_not_wait_for_the_run_to_finish(systemctl):
+def test_starting_does_not_wait_for_the_run_to_finish(
+    systemctl: tuple[Sequence[Sequence[str]], Mapping[str, tuple[int, str]]],
+) -> None:
     """A run lasts minutes and this is called from a web request."""
     calls, _ = systemctl
 
@@ -65,7 +75,9 @@ def test_starting_does_not_wait_for_the_run_to_finish(systemctl):
     assert "--no-block" in calls[0]
 
 
-def test_a_refused_start_explains_itself(systemctl):
+def test_a_refused_start_explains_itself(
+    systemctl: tuple[list[list[str]], dict[str, tuple[int, str]]],
+) -> None:
     """The likely cause is the polkit rule, and the message is the only clue."""
     _, replies = systemctl
     replies["start"] = (1, "Access denied")
@@ -76,8 +88,8 @@ def test_a_refused_start_explains_itself(systemctl):
     assert "Access denied" in result.message
 
 
-def test_no_systemd_at_all_is_a_refusal_not_a_crash(monkeypatch):
-    def missing(*_, **__):
+def test_no_systemd_at_all_is_a_refusal_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*_: object, **__: object) -> Never:
         raise FileNotFoundError("systemctl")
 
     monkeypatch.setattr(executors_module.subprocess, "run", missing)
@@ -85,7 +97,9 @@ def test_no_systemd_at_all_is_a_refusal_not_a_crash(monkeypatch):
     assert isinstance(SystemdUnitExecutor().start(1), StartRefused)
 
 
-def test_cancelling_stops_the_unit(systemctl):
+def test_cancelling_stops_the_unit(
+    systemctl: tuple[Sequence[Sequence[str]], Mapping[str, tuple[int, str]]],
+) -> None:
     calls, _ = systemctl
 
     assert SystemdUnitExecutor().cancel("workbench-run@3.service") is True
@@ -93,7 +107,9 @@ def test_cancelling_stops_the_unit(systemctl):
 
 
 @pytest.mark.parametrize("state", ["active", "activating", "reloading"])
-def test_a_unit_on_its_way_up_counts_as_running(systemctl, state):
+def test_a_unit_on_its_way_up_counts_as_running(
+    systemctl: tuple[list[list[str]], dict[str, tuple[int, str]]], state: str
+) -> None:
     """Treating `activating` as dead would reap a run at the moment it started."""
     _, replies = systemctl
     replies["is-active"] = (0, state)
@@ -102,15 +118,17 @@ def test_a_unit_on_its_way_up_counts_as_running(systemctl, state):
 
 
 @pytest.mark.parametrize("state", ["inactive", "failed", "deactivating", ""])
-def test_anything_else_counts_as_gone(systemctl, state):
+def test_anything_else_counts_as_gone(
+    systemctl: tuple[list[list[str]], dict[str, tuple[int, str]]], state: str
+) -> None:
     _, replies = systemctl
     replies["is-active"] = (3, state)
 
     assert SystemdUnitExecutor().is_running("workbench-run@1.service") is False
 
 
-def test_a_wedged_systemctl_does_not_hang_the_caller(monkeypatch):
-    def times_out(*_, **__):
+def test_a_wedged_systemctl_does_not_hang_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    def times_out(*_: object, **__: object) -> Never:
         raise subprocess.TimeoutExpired("systemctl", 20)
 
     monkeypatch.setattr(executors_module.subprocess, "run", times_out)
@@ -121,20 +139,33 @@ def test_a_wedged_systemctl_does_not_hang_the_caller(monkeypatch):
 # --- The local fallback ----------------------------------------------------
 
 
-def test_a_local_run_is_a_real_detached_process(tmp_path, monkeypatch):
+@dataclass
+class _Spawned:
+    """What the local executor asked `Popen` for, and the process it got."""
+
+    argv: list[str] = field(default_factory=list)
+    session: bool = False
+    process: subprocess.Popen[bytes] | None = None
+
+
+def test_a_local_run_is_a_real_detached_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Verified against a process that exists, not a mocked one."""
-    started: dict[str, list[str] | bool | None] = {}
+    started = _Spawned()
 
     # Captured before patching: `executors_module.subprocess` is the module
     # object itself, so calling `subprocess.Popen` inside the fake would call
     # the fake.
     real_popen = subprocess.Popen
 
-    def fake_popen(argv, **kwargs):
-        started["argv"] = list(argv)
-        started["session"] = kwargs.get("start_new_session")
+    def fake_popen(
+        argv: Sequence[str], *, start_new_session: bool = False, **_kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        started.argv = list(argv)
+        started.session = start_new_session
         process = real_popen(["sleep", "5"], start_new_session=True)
-        started["process"] = process  # type: ignore[assignment]
+        started.process = process
         return process
 
     monkeypatch.setattr(executors_module.subprocess, "Popen", fake_popen)
@@ -143,17 +174,18 @@ def test_a_local_run_is_a_real_detached_process(tmp_path, monkeypatch):
     result = executor.start(9)
 
     assert isinstance(result, Started)
-    assert started["session"] is True
-    assert started["argv"][1:] == ["-m", "workbench.runs.runner", "9"]  # type: ignore[index]
+    assert started.session is True
+    assert started.argv[1:] == ["-m", "workbench.runs.runner", "9"]
     assert executor.is_running(result.handle) is True
     executor.cancel(result.handle)
     # Reaped, not just signalled: a process object dropped while its process is
     # still exiting is a resource warning, and the suite now treats those as
     # failures (#83).
-    started["process"].wait(timeout=10)  # type: ignore[union-attr]
+    assert started.process is not None
+    started.process.wait(timeout=10)
 
 
-def test_a_pid_that_is_gone_is_not_running():
+def test_a_pid_that_is_gone_is_not_running() -> None:
     executor = LocalProcessExecutor()
     process = subprocess.Popen(["true"])
     process.wait()
@@ -161,11 +193,11 @@ def test_a_pid_that_is_gone_is_not_running():
     assert executor.is_running(str(process.pid)) is False
 
 
-def test_our_own_process_is_running():
+def test_our_own_process_is_running() -> None:
     assert LocalProcessExecutor().is_running(str(os.getpid())) is True
 
 
-def test_a_handle_that_is_not_a_pid_is_handled(caplog):
+def test_a_handle_that_is_not_a_pid_is_handled(caplog: pytest.LogCaptureFixture) -> None:
     """A row written by another executor should not crash this one."""
     executor = LocalProcessExecutor()
 
@@ -173,7 +205,7 @@ def test_a_handle_that_is_not_a_pid_is_handled(caplog):
     assert executor.cancel("workbench-run@1.service") is False
 
 
-def test_cancelling_something_already_dead_reports_failure():
+def test_cancelling_something_already_dead_reports_failure() -> None:
     process = subprocess.Popen(["true"])
     process.wait()
 
@@ -183,12 +215,12 @@ def test_cancelling_something_already_dead_reports_failure():
 # --- Resolution ------------------------------------------------------------
 
 
-def test_each_executor_answers_to_its_stored_name():
+def test_each_executor_answers_to_its_stored_name() -> None:
     assert get_executor(SYSTEMD_EXECUTOR).name == SYSTEMD_EXECUTOR
     assert get_executor(DEFAULT_EXECUTOR).name == DEFAULT_EXECUTOR
 
 
-def test_a_name_this_machine_does_not_have_is_a_result(monkeypatch):
+def test_a_name_this_machine_does_not_have_is_a_result(monkeypatch: pytest.MonkeyPatch) -> None:
     """A GPU node's executor read back on a box that has no such thing."""
     result = get_executor("gpu-node")
 
@@ -196,17 +228,17 @@ def test_a_name_this_machine_does_not_have_is_a_result(monkeypatch):
     assert "systemd-unit" in result.message
 
 
-def test_no_name_means_what_this_machine_detected(monkeypatch):
+def test_no_name_means_what_this_machine_detected(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_EXECUTOR", DEFAULT_EXECUTOR)
 
     assert get_executor().name == DEFAULT_EXECUTOR
 
 
-def test_both_executors_satisfy_the_protocol():
+def test_both_executors_satisfy_the_protocol() -> None:
     """The claim the seam makes: a third one is a new class, not a refactor."""
     assert isinstance(SystemdUnitExecutor(), Executor)
     assert isinstance(LocalProcessExecutor(), Executor)
 
 
-def test_available_executors_is_sorted():
+def test_available_executors_is_sorted() -> None:
     assert list(available_executors()) == sorted(available_executors())

@@ -5,11 +5,13 @@ else is a row in a table — and it is rendered as a flat list with indentation,
 so a mistake in ordering or depth is silent rather than obvious.
 """
 
+from collections.abc import Sequence
+
 import pytest
 
 from workbench.database.models import RunPhase, RunStatus, Task, TaskStatus
 from workbench.runs.activity import TaskActivity
-from workbench.tasks import build_tree, flatten, ready_for_review, would_create_cycle
+from workbench.tasks import TaskNode, build_tree, flatten, ready_for_review, would_create_cycle
 
 
 def make(task_id: int, parent: int | None = None, position: int = 0, title: str = "t") -> Task:
@@ -17,18 +19,18 @@ def make(task_id: int, parent: int | None = None, position: int = 0, title: str 
     return Task(id=task_id, parent_id=parent, position=position, title=title, project_id=1)
 
 
-def titles(nodes) -> list[str]:
+def titles(nodes: Sequence[TaskNode]) -> list[str]:
     return [node.task.title for node in nodes]
 
 
-def test_flat_list_becomes_roots():
+def test_flat_list_becomes_roots() -> None:
     roots = build_tree([make(1, title="a"), make(2, title="b")])
 
     assert titles(roots) == ["a", "b"]
     assert all(node.depth == 0 for node in roots)
 
 
-def test_children_nest_under_their_parent():
+def test_children_nest_under_their_parent() -> None:
     roots = build_tree([make(1, title="parent"), make(2, parent=1, title="child")])
 
     assert len(roots) == 1
@@ -36,7 +38,7 @@ def test_children_nest_under_their_parent():
     assert roots[0].children[0].depth == 1
 
 
-def test_siblings_order_by_position_then_id():
+def test_siblings_order_by_position_then_id() -> None:
     roots = build_tree(
         [
             make(3, position=0, title="first"),
@@ -49,7 +51,7 @@ def test_siblings_order_by_position_then_id():
     assert titles(roots) == ["tie-break", "first", "second"]
 
 
-def test_flatten_is_depth_first():
+def test_flatten_is_depth_first() -> None:
     tree = build_tree(
         [
             make(1, title="a"),
@@ -63,21 +65,21 @@ def test_flatten_is_depth_first():
     assert [node.depth for node in flatten(tree)] == [0, 1, 2, 0]
 
 
-def test_orphan_is_shown_as_a_root_rather_than_dropped():
+def test_orphan_is_shown_as_a_root_rather_than_dropped() -> None:
     """A task whose parent is missing must not vanish from the page."""
     roots = build_tree([make(2, parent=99, title="orphan")])
 
     assert titles(roots) == ["orphan"]
 
 
-def test_only_childless_tasks_are_leaves():
+def test_only_childless_tasks_are_leaves() -> None:
     roots = build_tree([make(1, title="parent"), make(2, parent=1, title="child")])
 
     assert not roots[0].is_leaf
     assert roots[0].children[0].is_leaf
 
 
-def test_progress_counts_only_direct_children():
+def test_progress_counts_only_direct_children() -> None:
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[1].status = TaskStatus.DONE
 
@@ -86,11 +88,11 @@ def test_progress_counts_only_direct_children():
     assert roots[0].progress == "1/2"
 
 
-def test_a_leaf_has_no_progress():
+def test_a_leaf_has_no_progress() -> None:
     assert build_tree([make(1)])[0].progress is None
 
 
-def test_progress_percent_matches_the_fraction():
+def test_progress_percent_matches_the_fraction() -> None:
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1), make(4, parent=1)]
     tasks[1].status = TaskStatus.DONE
 
@@ -99,11 +101,11 @@ def test_progress_percent_matches_the_fraction():
     assert roots[0].progress_percent == 33
 
 
-def test_a_leaf_has_no_progress_percent():
+def test_a_leaf_has_no_progress_percent() -> None:
     assert build_tree([make(1)])[0].progress_percent is None
 
 
-def test_self_parenting_task_does_not_recurse():
+def test_self_parenting_task_does_not_recurse() -> None:
     """Corrupt data must render, not hang."""
     roots = build_tree([make(1, parent=1, title="loop")])
 
@@ -111,7 +113,7 @@ def test_self_parenting_task_does_not_recurse():
 
 
 @pytest.mark.parametrize("same", [True, False])
-def test_cycle_detection(same):
+def test_cycle_detection(same: bool) -> None:
     parent = make(1)
     child = make(2, parent=1)
     child.parent = parent
@@ -122,14 +124,14 @@ def test_cycle_detection(same):
 # --- Deriving a parent's status from its children ---------------------------
 
 
-def test_a_leaf_reports_its_own_status():
+def test_a_leaf_reports_its_own_status() -> None:
     task = make(1)
     task.status = TaskStatus.BLOCKED
 
     assert build_tree([task])[0].effective_status is TaskStatus.BLOCKED
 
 
-def test_a_parent_is_active_once_it_has_children():
+def test_a_parent_is_active_once_it_has_children() -> None:
     """The moment a plan decomposes a task, it reads as in-progress — not
     only once a child is picked up."""
     tasks = [make(1, title="parent"), make(2, parent=1)]
@@ -139,7 +141,7 @@ def test_a_parent_is_active_once_it_has_children():
     assert build_tree(tasks)[0].effective_status is TaskStatus.ACTIVE
 
 
-def test_a_parent_is_done_once_every_child_is():
+def test_a_parent_is_done_once_every_child_is() -> None:
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.DONE
@@ -148,7 +150,7 @@ def test_a_parent_is_done_once_every_child_is():
     assert build_tree(tasks)[0].effective_status is TaskStatus.DONE
 
 
-def test_a_parent_is_blocked_if_any_child_is_even_when_others_are_done():
+def test_a_parent_is_blocked_if_any_child_is_even_when_others_are_done() -> None:
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.DONE
@@ -157,7 +159,7 @@ def test_a_parent_is_blocked_if_any_child_is_even_when_others_are_done():
     assert build_tree(tasks)[0].effective_status is TaskStatus.BLOCKED
 
 
-def test_a_manually_set_terminal_status_overrides_the_children():
+def test_a_manually_set_terminal_status_overrides_the_children() -> None:
     """A person's own word — done or cancelled — is respected regardless of
     what the children say, and nothing here writes it back."""
     tasks = [make(1, title="parent"), make(2, parent=1)]
@@ -167,7 +169,7 @@ def test_a_manually_set_terminal_status_overrides_the_children():
     assert build_tree(tasks)[0].effective_status is TaskStatus.CANCELLED
 
 
-def test_effective_status_derives_recursively():
+def test_effective_status_derives_recursively() -> None:
     """A grandparent's status follows a parent's *derived* status, not its
     raw stored one."""
     tasks = [
@@ -184,7 +186,7 @@ def test_effective_status_derives_recursively():
     assert grandparent.effective_status is TaskStatus.BLOCKED
 
 
-def test_done_count_uses_effective_status_not_raw_status():
+def test_done_count_uses_effective_status_not_raw_status() -> None:
     """A nested parent counts toward progress once its own children are all
     done, even though nothing ever set its own stored status to done."""
     tasks = [
@@ -202,7 +204,7 @@ def test_done_count_uses_effective_status_not_raw_status():
 
 
 @pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
-def test_a_done_or_cancelled_leaf_is_finished(status):
+def test_a_done_or_cancelled_leaf_is_finished(status: TaskStatus) -> None:
     task = make(1)
     task.status = status
 
@@ -210,14 +212,14 @@ def test_a_done_or_cancelled_leaf_is_finished(status):
 
 
 @pytest.mark.parametrize("status", [TaskStatus.OPEN, TaskStatus.ACTIVE, TaskStatus.BLOCKED])
-def test_an_unfinished_leaf_is_not(status):
+def test_an_unfinished_leaf_is_not(status: TaskStatus) -> None:
     task = make(1)
     task.status = status
 
     assert not build_tree([task])[0].is_finished
 
 
-def test_a_parent_is_finished_once_everything_under_it_is():
+def test_a_parent_is_finished_once_everything_under_it_is() -> None:
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=2)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.OPEN
@@ -226,7 +228,7 @@ def test_a_parent_is_finished_once_everything_under_it_is():
     assert all(node.is_finished for node in flatten(build_tree(tasks)))
 
 
-def test_a_parent_marked_done_over_an_open_child_is_not_finished():
+def test_a_parent_marked_done_over_an_open_child_is_not_finished() -> None:
     """Hiding it would leave the open child indented under nothing."""
     tasks = [make(1, title="parent"), make(2, parent=1)]
     tasks[0].status = TaskStatus.DONE
@@ -245,7 +247,7 @@ def busy(run_id: int = 1) -> TaskActivity:
 
 
 @pytest.mark.parametrize("status", [TaskStatus.OPEN, TaskStatus.ACTIVE, TaskStatus.BLOCKED])
-def test_a_leaf_with_an_open_pr_is_ready_for_review(status):
+def test_a_leaf_with_an_open_pr_is_ready_for_review(status: TaskStatus) -> None:
     task = make(1, title="leaf")
     task.status = status
     nodes = flatten(build_tree([task]))
@@ -257,7 +259,7 @@ def test_a_leaf_with_an_open_pr_is_ready_for_review(status):
 
 
 @pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
-def test_a_finished_task_is_not_ready_for_review_even_with_an_open_pr(status):
+def test_a_finished_task_is_not_ready_for_review_even_with_an_open_pr(status: TaskStatus) -> None:
     task = make(1, title="leaf")
     task.status = status
     nodes = flatten(build_tree([task]))
@@ -267,7 +269,7 @@ def test_a_finished_task_is_not_ready_for_review_even_with_an_open_pr(status):
     assert result == []
 
 
-def test_a_leaf_with_no_pr_is_not_ready_for_review():
+def test_a_leaf_with_no_pr_is_not_ready_for_review() -> None:
     nodes = flatten(build_tree([make(1, title="leaf")]))
 
     result = ready_for_review(nodes, activity={}, pr_urls={})
@@ -275,7 +277,7 @@ def test_a_leaf_with_no_pr_is_not_ready_for_review():
     assert result == []
 
 
-def test_a_task_with_something_running_against_it_is_not_ready_for_review():
+def test_a_task_with_something_running_against_it_is_not_ready_for_review() -> None:
     """An open PR with a follow-up run in flight is left to the main tree row,
     which already shows the busy badge and a way to stop it."""
     nodes = flatten(build_tree([make(1, title="leaf")]))
@@ -287,7 +289,7 @@ def test_a_task_with_something_running_against_it_is_not_ready_for_review():
     assert result == []
 
 
-def test_a_parent_task_is_never_ready_for_review():
+def test_a_parent_task_is_never_ready_for_review() -> None:
     """Only leaves ever run agents, so only leaves ever earn a `pr_url` — but
     the check is defensive, mirroring `ready_to_execute`'s own leaf guard."""
     tasks = [make(1, title="parent"), make(2, parent=1, title="child")]

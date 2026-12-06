@@ -8,22 +8,30 @@ rather than how it is rendered.
 """
 
 import pytest
+from sqlalchemy.orm import Session
 
-from workbench.database.models import Project, RunPhase, RunStatus, Task, User
+from workbench.database.models import Project, Run, RunPhase, RunStatus, Task, User
 from workbench.runs.activity import activity_by_task, discussable_by_task
 from workbench.runs.store import create_run, finish_run
 
 
-def plan(db, task, status: RunStatus, **finish):
+def plan(
+    db: Session,
+    task: Task,
+    status: RunStatus,
+    *,
+    resume_token: str | None = None,
+    plan: str | None = None,
+) -> Run:
     """A plan run left in `status`. Queued runs are left as created, since
     `finish_run` always stamps `finished_at`."""
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     if status is not RunStatus.QUEUED:
-        finish_run(db, run, status, **finish)
+        finish_run(db, run, status, resume_token=resume_token, plan=plan)
     return run
 
 
-def test_the_only_run_is_the_one_described(db, task):
+def test_the_only_run_is_the_one_described(db: Session, task: Task) -> None:
     run = plan(db, task, RunStatus.AWAITING_REVIEW)
 
     activity = activity_by_task(db, task.project_id)
@@ -32,14 +40,14 @@ def test_the_only_run_is_the_one_described(db, task):
     assert activity[task.id].status is RunStatus.AWAITING_REVIEW
 
 
-def test_the_newest_run_wins_among_several_marked_ones(db, task):
+def test_the_newest_run_wins_among_several_marked_ones(db: Session, task: Task) -> None:
     plan(db, task, RunStatus.FAILED)
     newer = plan(db, task, RunStatus.AWAITING_REVIEW)
 
     assert activity_by_task(db, task.project_id)[task.id].run_id == newer.id
 
 
-def test_a_succeeded_run_supersedes_an_earlier_awaiting_review(db, task):
+def test_a_succeeded_run_supersedes_an_earlier_awaiting_review(db: Session, task: Task) -> None:
     """The bug this module was written for.
 
     `succeeded` is not a marked status, so filtering before picking the
@@ -53,13 +61,13 @@ def test_a_succeeded_run_supersedes_an_earlier_awaiting_review(db, task):
     assert task.id not in activity_by_task(db, task.project_id)
 
 
-def test_a_task_whose_only_run_succeeded_is_not_marked(db, task):
+def test_a_task_whose_only_run_succeeded_is_not_marked(db: Session, task: Task) -> None:
     finish_run(db, create_run(db, task, RunPhase.EXECUTE, backend="fake"), RunStatus.SUCCEEDED)
 
     assert activity_by_task(db, task.project_id) == {}
 
 
-def test_a_cancelled_run_also_supersedes_an_earlier_plan(db, task):
+def test_a_cancelled_run_also_supersedes_an_earlier_plan(db: Session, task: Task) -> None:
     """Cancelled is not marked either, and for the same reason: whatever the
     person did last is what the page should be describing."""
     plan(db, task, RunStatus.AWAITING_REVIEW)
@@ -72,7 +80,9 @@ def test_a_cancelled_run_also_supersedes_an_earlier_plan(db, task):
     "status",
     [RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.AWAITING_REVIEW, RunStatus.FAILED],
 )
-def test_every_marked_status_is_still_marked_when_it_is_newest(db, task, status):
+def test_every_marked_status_is_still_marked_when_it_is_newest(
+    db: Session, task: Task, status: RunStatus
+) -> None:
     """The other half: superseding must not quietly stop marking the states
     that a person actually needs to see."""
     run = plan(db, task, status)
@@ -80,7 +90,7 @@ def test_every_marked_status_is_still_marked_when_it_is_newest(db, task, status)
     assert activity_by_task(db, task.project_id)[task.id].run_id == run.id
 
 
-def test_a_retry_after_a_success_is_marked_again(db, task):
+def test_a_retry_after_a_success_is_marked_again(db: Session, task: Task) -> None:
     """Superseding is about recency, not about a success being terminal for
     the task — starting another run has to light the row back up."""
     finish_run(db, create_run(db, task, RunPhase.EXECUTE, backend="fake"), RunStatus.SUCCEEDED)
@@ -89,7 +99,7 @@ def test_a_retry_after_a_success_is_marked_again(db, task):
     assert activity_by_task(db, task.project_id)[task.id].run_id == retry.id
 
 
-def test_another_projects_runs_are_not_included(db, task):
+def test_another_projects_runs_are_not_included(db: Session, task: Task) -> None:
     """The widened query drops the status filter, so the project filter is
     now the only thing scoping it."""
     stranger = Project(
@@ -109,7 +119,9 @@ def test_another_projects_runs_are_not_included(db, task):
 # --- Which run a Discuss button reopens -------------------------------------
 
 
-def test_a_finished_run_is_discussable_even_though_it_is_not_marked(db, task):
+def test_a_finished_run_is_discussable_even_though_it_is_not_marked(
+    db: Session, task: Task
+) -> None:
     """The whole point. `activity_by_task` deliberately ignores a succeeded
     run, which is why a finished task offers nothing on the tree — and a
     finished run is exactly the one someone wants to talk to."""
@@ -120,7 +132,7 @@ def test_a_finished_run_is_discussable_even_though_it_is_not_marked(db, task):
     assert talk[task.id].run_id == run.id
 
 
-def test_a_plan_awaiting_review_is_discussable(db, task):
+def test_a_plan_awaiting_review_is_discussable(db: Session, task: Task) -> None:
     """The moment someone reads a plan and disagrees with it."""
     run = plan(db, task, RunStatus.AWAITING_REVIEW, resume_token="session-abc", plan="## Plan")
 
@@ -130,13 +142,13 @@ def test_a_plan_awaiting_review_is_discussable(db, task):
     assert talk[task.id].has_plan
 
 
-def test_a_run_with_no_plan_offers_nothing_to_split(db, task):
+def test_a_run_with_no_plan_offers_nothing_to_split(db: Session, task: Task) -> None:
     plan(db, task, RunStatus.SUCCEEDED, resume_token="session-abc")
 
     assert not discussable_by_task(db, task.project_id)[task.id].has_plan
 
 
-def test_a_run_with_no_session_is_not_discussable(db, task):
+def test_a_run_with_no_session_is_not_discussable(db: Session, task: Task) -> None:
     """Without a session to resume, a conversation answers from no context at
     all — which looks identical from the outside and is much worse."""
     plan(db, task, RunStatus.SUCCEEDED)
@@ -144,21 +156,21 @@ def test_a_run_with_no_session_is_not_discussable(db, task):
     assert discussable_by_task(db, task.project_id) == {}
 
 
-def test_a_run_still_going_is_not_discussable(db, task):
+def test_a_run_still_going_is_not_discussable(db: Session, task: Task) -> None:
     """Nothing to reopen: it has not finished saying anything yet."""
     create_run(db, task, RunPhase.PLAN, backend="fake")
 
     assert discussable_by_task(db, task.project_id) == {}
 
 
-def test_the_newest_finished_run_wins(db, task):
+def test_the_newest_finished_run_wins(db: Session, task: Task) -> None:
     plan(db, task, RunStatus.AWAITING_REVIEW, resume_token="older")
     newer = plan(db, task, RunStatus.SUCCEEDED, resume_token="newer")
 
     assert discussable_by_task(db, task.project_id)[task.id].run_id == newer.id
 
 
-def test_a_run_started_since_does_not_hide_the_last_conversation(db, task):
+def test_a_run_started_since_does_not_hide_the_last_conversation(db: Session, task: Task) -> None:
     """Filtered before taking the newest, unlike `activity_by_task`. A run in
     flight has nothing to reopen, and it must not make the conversation that
     preceded it unreachable — that is still the thing worth talking to while
@@ -169,7 +181,7 @@ def test_a_run_started_since_does_not_hide_the_last_conversation(db, task):
     assert discussable_by_task(db, task.project_id)[task.id].run_id == finished.id
 
 
-def test_another_projects_runs_are_not_discussable_here(db, task):
+def test_another_projects_runs_are_not_discussable_here(db: Session, task: Task) -> None:
     other = Project(user=User(name="someone"), owner="them", repo="theirs", github_url="u")
     theirs = Task(project=other, title="Theirs")
     db.add_all([other, theirs])
@@ -179,7 +191,7 @@ def test_another_projects_runs_are_not_discussable_here(db, task):
     assert discussable_by_task(db, task.project_id) == {}
 
 
-def test_a_question_is_marked_on_the_tree_and_carries_its_text(db, task):
+def test_a_question_is_marked_on_the_tree_and_carries_its_text(db: Session, task: Task) -> None:
     """A question nobody reads is a run nobody unblocks."""
     run = plan(db, task, RunStatus.AWAITING_ANSWER)
     run.outcome_detail = "Should this replace the old endpoint?"
@@ -192,7 +204,7 @@ def test_a_question_is_marked_on_the_tree_and_carries_its_text(db, task):
     assert marked.label == "question"
 
 
-def test_a_question_is_not_a_plan_awaiting_approval(db, task):
+def test_a_question_is_not_a_plan_awaiting_approval(db: Session, task: Task) -> None:
     """Both want a person and they want different things — one wants
     approving, the other answering, and the row offers a different button."""
     plan(db, task, RunStatus.AWAITING_ANSWER)
@@ -203,7 +215,7 @@ def test_a_question_is_not_a_plan_awaiting_approval(db, task):
     assert not marked.needs_attention
 
 
-def test_only_a_question_carries_question_text(db, task):
+def test_only_a_question_carries_question_text(db: Session, task: Task) -> None:
     """`outcome_detail` is used by other outcomes too — a failure's reason
     should not surface as something to answer."""
     run = plan(db, task, RunStatus.FAILED)

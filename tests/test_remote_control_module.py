@@ -13,13 +13,15 @@ unrelated change elsewhere in the app — see the function's own docstring for
 why that restraint matters for a unit that may be a person's live session.
 """
 
+from pathlib import Path
+
 import pytest
 
 from workbench import install, remote_control
 
 
 @pytest.fixture(autouse=True)
-def no_config_dir(monkeypatch):
+def no_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
 
 
@@ -33,13 +35,13 @@ def waitstatus(*, exit_code: int | None = None, signal: int | None = None) -> in
     return (exit_code or 0) << 8
 
 
-def test_main_fails_without_a_cli(monkeypatch):
+def test_main_fails_without_a_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_control, "remote_control_argv", lambda name=None: None)
 
     assert remote_control.main([]) == 1
 
 
-def test_main_returns_the_wrapped_commands_exit_code(monkeypatch):
+def test_main_returns_the_wrapped_commands_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         remote_control, "remote_control_argv", lambda name=None: ["claude", "--remote-control"]
     )
@@ -48,7 +50,7 @@ def test_main_returns_the_wrapped_commands_exit_code(monkeypatch):
     assert remote_control.main([]) == 2
 
 
-def test_main_folds_a_signal_into_a_plain_nonzero_exit(monkeypatch):
+def test_main_folds_a_signal_into_a_plain_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> None:
     """`pty.spawn`'s status is `os.wait`-shaped, not a plain exit code — a
     child killed by a signal is not `WIFEXITED`, and `Restart=always` only
     needs "did it exit", so this is reported as 1 rather than guessed at."""
@@ -60,7 +62,9 @@ def test_main_folds_a_signal_into_a_plain_nonzero_exit(monkeypatch):
     assert remote_control.main([]) == 1
 
 
-def test_converge_remote_control_unit_restarts_only_its_own_unit(monkeypatch):
+def test_converge_remote_control_unit_restarts_only_its_own_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(install, "remote_control_unit_name", lambda: "workbench-remote-control")
     calls: list[list[str]] = []
     monkeypatch.setattr(install, "run", lambda argv, **_kwargs: calls.append(argv))
@@ -70,7 +74,9 @@ def test_converge_remote_control_unit_restarts_only_its_own_unit(monkeypatch):
     assert calls == [["systemctl", "try-restart", "workbench-remote-control.service"]]
 
 
-def test_converge_remote_control_unit_leaves_an_unchanged_unit_alone(monkeypatch):
+def test_converge_remote_control_unit_leaves_an_unchanged_unit_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(install, "remote_control_unit_name", lambda: "workbench-remote-control")
     calls: list[list[str]] = []
     monkeypatch.setattr(install, "run", lambda argv, **_kwargs: calls.append(argv))
@@ -80,7 +86,9 @@ def test_converge_remote_control_unit_leaves_an_unchanged_unit_alone(monkeypatch
     assert calls == []
 
 
-def test_main_answers_first_run_setup_before_starting(monkeypatch, tmp_path):
+def test_main_answers_first_run_setup_before_starting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     order: list[str] = []

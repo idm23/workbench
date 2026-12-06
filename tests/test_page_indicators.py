@@ -6,7 +6,9 @@ window is left. Neither is derivable from the task rows, and both are the kind
 of thing that quietly stops rendering when the data shape underneath it moves.
 """
 
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,12 +30,12 @@ from workbench.database.models import (
 
 
 @pytest.fixture
-def session(tmp_path, monkeypatch):
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
 
-    def override():
+    def override() -> Iterator[Session]:
         db = Session(engine)
         try:
             yield db
@@ -58,24 +60,25 @@ def session(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client(session):
+def client(session: Session) -> TestClient:
     return TestClient(app)
 
 
 def a_rate_limit_event(
-    db,
+    db: Session,
     *,
     window: str = "five_hour",
     status: str = "allowed",
     utilization: float | None = 0.4,
     hours: int = 2,
-):
+) -> Run:
     """A notice shaped the way the Claude adapter writes one.
 
     `utilization` is passed as None to model a real reading that omits it —
     which the one recorded on this machine does.
     """
     task = db.query(Task).first()
+    assert task is not None
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.SUCCEEDED)
     db.add(run)
     db.commit()
@@ -99,7 +102,13 @@ def a_rate_limit_event(
     return run
 
 
-def a_run(db, *, title="Write the runner", status=RunStatus.RUNNING, phase=RunPhase.EXECUTE):
+def a_run(
+    db: Session,
+    *,
+    title: str = "Write the runner",
+    status: RunStatus = RunStatus.RUNNING,
+    phase: RunPhase = RunPhase.EXECUTE,
+) -> Run:
     task = db.query(Task).filter_by(title=title).one()
     run = Run(task_id=task.id, phase=phase, backend="claude", status=status)
     db.add(run)
@@ -112,7 +121,7 @@ def _squashed(page: str) -> str:
     return " ".join(page.split())
 
 
-def project_page(client, session) -> str:
+def project_page(client: TestClient, session: Session) -> str:
     project = session.query(Project).one()
     response = client.get(f"/projects/{project.id}")
     assert response.status_code == 200
@@ -122,7 +131,9 @@ def project_page(client, session) -> str:
 # --- Rate limits -----------------------------------------------------------
 
 
-def test_the_panel_is_there_before_any_run_has_reported(client, session):
+def test_the_panel_is_there_before_any_run_has_reported(
+    client: TestClient, session: Session
+) -> None:
     """Someone checks this *before* starting a run, so it cannot appear only after."""
     page = project_page(client, session)
 
@@ -130,7 +141,7 @@ def test_the_panel_is_there_before_any_run_has_reported(client, session):
     assert "No reading yet" in page
 
 
-def test_a_reading_is_shown_as_a_percentage(client, session):
+def test_a_reading_is_shown_as_a_percentage(client: TestClient, session: Session) -> None:
     a_rate_limit_event(session, utilization=0.42)
 
     page = project_page(client, session)
@@ -139,26 +150,28 @@ def test_a_reading_is_shown_as_a_percentage(client, session):
     assert "5-hour" in page
 
 
-def test_the_reset_time_is_shown(client, session):
+def test_the_reset_time_is_shown(client: TestClient, session: Session) -> None:
     a_rate_limit_event(session, hours=2)
 
     assert "resets in" in project_page(client, session)
 
 
-def test_a_window_near_its_limit_is_marked(client, session):
+def test_a_window_near_its_limit_is_marked(client: TestClient, session: Session) -> None:
     a_rate_limit_event(session, utilization=0.9)
 
     assert 'class="limit warning"' in project_page(client, session)
 
 
-def test_a_rejected_window_is_marked_more_strongly(client, session):
+def test_a_rejected_window_is_marked_more_strongly(client: TestClient, session: Session) -> None:
     """The backend saying `rejected` beats any threshold of ours."""
     a_rate_limit_event(session, status="rejected", utilization=1.0)
 
     assert 'class="limit exhausted"' in project_page(client, session)
 
 
-def test_only_the_newest_reading_for_a_window_is_shown(client, session):
+def test_only_the_newest_reading_for_a_window_is_shown(
+    client: TestClient, session: Session
+) -> None:
     a_rate_limit_event(session, utilization=0.2)
     a_rate_limit_event(session, utilization=0.8)
 
@@ -168,7 +181,7 @@ def test_only_the_newest_reading_for_a_window_is_shown(client, session):
     assert "20% used" not in page
 
 
-def test_separate_windows_are_shown_separately(client, session):
+def test_separate_windows_are_shown_separately(client: TestClient, session: Session) -> None:
     a_rate_limit_event(session, window="five_hour", utilization=0.3)
     a_rate_limit_event(session, window="seven_day", utilization=0.6)
 
@@ -178,7 +191,7 @@ def test_separate_windows_are_shown_separately(client, session):
     assert "7-day" in page
 
 
-def test_the_panel_appears_on_the_other_pages_too(client, session):
+def test_the_panel_appears_on_the_other_pages_too(client: TestClient, session: Session) -> None:
     """The window belongs to the account, so it is not a property of one project."""
     a_rate_limit_event(session, utilization=0.5)
 
@@ -186,8 +199,11 @@ def test_the_panel_appears_on_the_other_pages_too(client, session):
     assert "Rate limits" in client.get(f"/users/{session.query(User).one().id}").text
 
 
-def test_an_ordinary_notice_is_not_mistaken_for_a_reading(client, session):
+def test_an_ordinary_notice_is_not_mistaken_for_a_reading(
+    client: TestClient, session: Session
+) -> None:
     task = session.query(Task).first()
+    assert task is not None
     run = Run(task_id=task.id, phase=RunPhase.PLAN, backend="claude", status=RunStatus.SUCCEEDED)
     session.add(run)
     session.commit()
@@ -202,14 +218,14 @@ def test_an_ordinary_notice_is_not_mistaken_for_a_reading(client, session):
 # --- Tasks being worked ----------------------------------------------------
 
 
-def test_a_task_with_no_run_carries_no_marker(client, session):
+def test_a_task_with_no_run_carries_no_marker(client: TestClient, session: Session) -> None:
     page = project_page(client, session)
 
     assert 'class="pip"' not in page
     assert "</span>" in page  # the page did render badges, just not an activity one
 
 
-def test_a_running_execute_run_marks_its_task(client, session):
+def test_a_running_execute_run_marks_its_task(client: TestClient, session: Session) -> None:
     a_run(session, status=RunStatus.RUNNING, phase=RunPhase.EXECUTE)
 
     page = project_page(client, session)
@@ -218,14 +234,14 @@ def test_a_running_execute_run_marks_its_task(client, session):
     assert 'class="pip"' in page
 
 
-def test_a_running_plan_run_says_planning_instead(client, session):
+def test_a_running_plan_run_says_planning_instead(client: TestClient, session: Session) -> None:
     """The phase is the part a person cares about."""
     a_run(session, status=RunStatus.RUNNING, phase=RunPhase.PLAN)
 
     assert "planning</a>" in _squashed(project_page(client, session))
 
 
-def test_a_queued_run_is_marked_but_not_as_live(client, session):
+def test_a_queued_run_is_marked_but_not_as_live(client: TestClient, session: Session) -> None:
     a_run(session, status=RunStatus.QUEUED)
 
     page = project_page(client, session)
@@ -234,20 +250,20 @@ def test_a_queued_run_is_marked_but_not_as_live(client, session):
     assert 'class="status live"' not in page
 
 
-def test_a_plan_waiting_on_a_person_is_marked(client, session):
+def test_a_plan_waiting_on_a_person_is_marked(client: TestClient, session: Session) -> None:
     """The state most easily forgotten: nothing else on the page says so."""
     a_run(session, status=RunStatus.AWAITING_REVIEW, phase=RunPhase.PLAN)
 
     assert "review</a>" in _squashed(project_page(client, session))
 
 
-def test_a_finished_run_leaves_no_marker(client, session):
+def test_a_finished_run_leaves_no_marker(client: TestClient, session: Session) -> None:
     a_run(session, status=RunStatus.SUCCEEDED)
 
     assert 'class="pip"' not in project_page(client, session)
 
 
-def test_a_failed_run_is_marked_and_offers_a_retry(client, session):
+def test_a_failed_run_is_marked_and_offers_a_retry(client: TestClient, session: Session) -> None:
     """A run that failed for a reason unrelated to the work — a rate limit,
     a dropped connection — still has a resume token worth not losing."""
     a_run(session, status=RunStatus.FAILED, phase=RunPhase.EXECUTE)
@@ -259,7 +275,7 @@ def test_a_failed_run_is_marked_and_offers_a_retry(client, session):
     assert ">Retry<" in page
 
 
-def test_retrying_a_failed_run_uses_its_own_phase(client, session):
+def test_retrying_a_failed_run_uses_its_own_phase(client: TestClient, session: Session) -> None:
     """Not "plan" by default — a failed execute run should retry execute."""
     a_run(session, status=RunStatus.FAILED, phase=RunPhase.EXECUTE)
 
@@ -269,7 +285,7 @@ def test_retrying_a_failed_run_uses_its_own_phase(client, session):
     assert 'value="execute"' in page[max(0, i - 300) : i]
 
 
-def test_only_the_task_being_worked_is_marked(client, session):
+def test_only_the_task_being_worked_is_marked(client: TestClient, session: Session) -> None:
     a_run(session, title="Write the runner", status=RunStatus.RUNNING)
 
     page = project_page(client, session)
@@ -277,21 +293,25 @@ def test_only_the_task_being_worked_is_marked(client, session):
     assert page.count('class="pip"') == 1
 
 
-def test_the_newest_run_decides_what_is_shown(client, session):
+def test_the_newest_run_decides_what_is_shown(client: TestClient, session: Session) -> None:
     a_run(session, status=RunStatus.AWAITING_REVIEW, phase=RunPhase.PLAN)
     a_run(session, status=RunStatus.RUNNING, phase=RunPhase.EXECUTE)
 
     assert "working</a>" in _squashed(project_page(client, session))
 
 
-def test_the_marker_carries_a_word_and_not_only_a_colour(client, session):
+def test_the_marker_carries_a_word_and_not_only_a_colour(
+    client: TestClient, session: Session
+) -> None:
     """Colour alone is not an indicator someone can necessarily read."""
     a_run(session, status=RunStatus.RUNNING)
 
     assert "working</a>" in _squashed(project_page(client, session))
 
 
-def test_a_reading_with_no_percentage_still_says_something(client, session):
+def test_a_reading_with_no_percentage_still_says_something(
+    client: TestClient, session: Session
+) -> None:
     """`utilization` is optional in the protocol, and really is absent sometimes.
 
     The one rate-limit record on this machine carries a status, a window, and a
@@ -306,14 +326,16 @@ def test_a_reading_with_no_percentage_still_says_something(client, session):
     assert 'role="meter"' not in page
 
 
-def test_a_reading_with_no_percentage_still_marks_the_level(client, session):
+def test_a_reading_with_no_percentage_still_marks_the_level(
+    client: TestClient, session: Session
+) -> None:
     """The backend's own status is enough to colour it, with or without a number."""
     a_rate_limit_event(session, utilization=None, status="allowed_warning")
 
     assert 'class="limit warning"' in project_page(client, session)
 
 
-def test_the_panel_says_how_old_the_reading_is(client, session):
+def test_the_panel_says_how_old_the_reading_is(client: TestClient, session: Session) -> None:
     """These refresh only when something talks to the backend, so age is the point."""
     a_rate_limit_event(session)
 
@@ -324,10 +346,15 @@ def test_the_panel_says_how_old_the_reading_is(client, session):
 
 
 def a_finished_run(
-    db, *, plan=None, pr_url=None, resume_token: str | None = "session-abc", **kwargs
-):
+    db: Session,
+    *,
+    plan: str | None = None,
+    pr_url: str | None = None,
+    resume_token: str | None = "session-abc",
+    title: str = "Write the runner",
+) -> Run:
     """A run someone could reopen: it has stopped, and it left a session."""
-    run = a_run(db, status=RunStatus.SUCCEEDED, **kwargs)
+    run = a_run(db, status=RunStatus.SUCCEEDED, title=title)
     run.resume_token = resume_token
     run.plan = plan
     run.pr_url = pr_url
@@ -335,7 +362,9 @@ def a_finished_run(
     return run
 
 
-def test_a_finished_run_can_be_discussed_from_the_tree(client, session):
+def test_a_finished_run_can_be_discussed_from_the_tree(
+    client: TestClient, session: Session
+) -> None:
     """The gap this closes: a succeeded run is not marked on the tree, so
     until now a task whose work was done offered no way back to the agent
     that did it."""
@@ -347,7 +376,7 @@ def test_a_finished_run_can_be_discussed_from_the_tree(client, session):
     assert ">Discuss<" in page
 
 
-def test_a_plan_can_be_split_from_the_tree(client, session):
+def test_a_plan_can_be_split_from_the_tree(client: TestClient, session: Session) -> None:
     run = a_finished_run(session, plan="## Plan\n\nDo the thing.")
 
     page = _squashed(project_page(client, session))
@@ -357,14 +386,16 @@ def test_a_plan_can_be_split_from_the_tree(client, session):
     assert ">Split<" in page
 
 
-def test_a_run_with_no_plan_offers_no_split(client, session):
+def test_a_run_with_no_plan_offers_no_split(client: TestClient, session: Session) -> None:
     """There is nothing to split."""
     a_finished_run(session)
 
     assert ">Split<" not in _squashed(project_page(client, session))
 
 
-def test_check_ci_appears_once_there_is_a_pull_request(client, session):
+def test_check_ci_appears_once_there_is_a_pull_request(
+    client: TestClient, session: Session
+) -> None:
     a_finished_run(session, pr_url="https://github.com/idm23/workbench/pull/1")
 
     page = _squashed(project_page(client, session))
@@ -373,13 +404,15 @@ def test_check_ci_appears_once_there_is_a_pull_request(client, session):
     assert 'name="shortcut" value="check_ci"' in page
 
 
-def test_no_pull_request_means_no_check_ci(client, session):
+def test_no_pull_request_means_no_check_ci(client: TestClient, session: Session) -> None:
     a_finished_run(session)
 
     assert ">Check CI<" not in _squashed(project_page(client, session))
 
 
-def test_a_run_that_left_no_session_offers_nothing_to_talk_to(client, session):
+def test_a_run_that_left_no_session_offers_nothing_to_talk_to(
+    client: TestClient, session: Session
+) -> None:
     """A conversation with no session answers from no context at all, which
     looks identical from the outside and is much worse."""
     a_finished_run(session, resume_token=None)
@@ -391,7 +424,9 @@ def test_a_run_that_left_no_session_offers_nothing_to_talk_to(client, session):
     assert "data-open-discuss data-run=" not in page
 
 
-def test_the_dialog_is_rendered_once_for_the_whole_page(client, session):
+def test_the_dialog_is_rendered_once_for_the_whole_page(
+    client: TestClient, session: Session
+) -> None:
     """One dialog pointed at whichever run opened it — a dialog per row would
     be dozens of identical forms in the markup."""
     a_finished_run(session)
@@ -403,7 +438,9 @@ def test_the_dialog_is_rendered_once_for_the_whole_page(client, session):
     assert page.count("data-open-discuss data-run=") == 2
 
 
-def test_the_dialog_is_there_before_anything_is_discussable(client, session):
+def test_the_dialog_is_there_before_anything_is_discussable(
+    client: TestClient, session: Session
+) -> None:
     """The poll swaps a fresh tree in without reloading, and that tree can
     bring the first Discuss button with it. The dialog it opens has to be on
     the page already."""
@@ -413,7 +450,9 @@ def test_the_dialog_is_there_before_anything_is_discussable(client, session):
     assert '<dialog id="discuss-dialog">' in page
 
 
-def test_a_question_is_shown_on_the_tree_with_an_answer_button(client, session):
+def test_a_question_is_shown_on_the_tree_with_an_answer_button(
+    client: TestClient, session: Session
+) -> None:
     """The row shows what was asked, next to the button that answers it —
     rather than a badge you have to open a run page to understand."""
     run = a_run(session, status=RunStatus.AWAITING_ANSWER)
@@ -428,7 +467,7 @@ def test_a_question_is_shown_on_the_tree_with_an_answer_button(client, session):
     assert f'data-open-discuss data-run="{run.id}"' in page
 
 
-def test_a_question_does_not_offer_approve(client, session):
+def test_a_question_does_not_offer_approve(client: TestClient, session: Session) -> None:
     """A plan wants approving; a question wants answering. Sharing a status
     would have meant sharing a button."""
     run = a_run(session, status=RunStatus.AWAITING_ANSWER, phase=RunPhase.PLAN)
@@ -444,7 +483,7 @@ def test_a_question_does_not_offer_approve(client, session):
 # --- Finished tasks -----------------------------------------------------------
 
 
-def test_finished_tasks_are_marked_and_counted(client, session):
+def test_finished_tasks_are_marked_and_counted(client: TestClient, session: Session) -> None:
     """Hidden by CSS until asked for, so the page carries them and says how many."""
     from workbench.database.models import TaskStatus
 
@@ -457,5 +496,5 @@ def test_finished_tasks_are_marked_and_counted(client, session):
     assert "Show 1 finished" in page
 
 
-def test_nothing_finished_offers_no_toggle(client, session):
+def test_nothing_finished_offers_no_toggle(client: TestClient, session: Session) -> None:
     assert "data-toggle-finished>" not in project_page(client, session)

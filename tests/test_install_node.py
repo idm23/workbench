@@ -11,6 +11,10 @@ missing rather than fail.
 import json
 import os
 import pwd
+import urllib.request
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Never, Self
 
 import pytest
 
@@ -19,13 +23,13 @@ from workbench.install import InstallError
 
 
 @pytest.fixture(autouse=True)
-def no_steam_on_disk(tmp_path, monkeypatch):
+def no_steam_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whether Steam is installed is asked of the disk as well as PATH, so a
     test machine that happens to have Steam must not change any answer here."""
     monkeypatch.setattr(install_node, "STEAM_BINARY", tmp_path / "no-steam-here")
 
 
-def test_the_drop_in_binds_every_interface(monkeypatch):
+def test_the_drop_in_binds_every_interface(monkeypatch: pytest.MonkeyPatch) -> None:
     """The head reaches its node over the LAN and, failing that, the tailnet.
     OLLAMA_HOST takes one address, so binding both means binding all."""
     rendered = install_node._drop_in()
@@ -35,7 +39,7 @@ def test_the_drop_in_binds_every_interface(monkeypatch):
     assert "OLLAMA_KEEP_ALIVE" in rendered
 
 
-def test_the_drop_in_gives_the_model_a_real_context_window(monkeypatch):
+def test_the_drop_in_gives_the_model_a_real_context_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """Left alone, Ollama picks 4,096 on a card under 24 GB and drops a run's
     task once the conversation outgrows it — silently, and with no error."""
     monkeypatch.delenv("WORKBENCH_INFERENCE_CONTEXT_TOKENS", raising=False)
@@ -43,24 +47,28 @@ def test_the_drop_in_gives_the_model_a_real_context_window(monkeypatch):
     assert "OLLAMA_CONTEXT_LENGTH=32768" in install_node._drop_in()
 
 
-def test_a_node_can_choose_its_own_window(monkeypatch):
+def test_a_node_can_choose_its_own_window(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_INFERENCE_CONTEXT_TOKENS", "16384")
 
     assert "OLLAMA_CONTEXT_LENGTH=16384" in install_node._drop_in()
 
 
-def test_a_nonsense_window_falls_back_rather_than_breaking_the_unit(monkeypatch):
+def test_a_nonsense_window_falls_back_rather_than_breaking_the_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("WORKBENCH_INFERENCE_CONTEXT_TOKENS", "lots")
 
     assert "OLLAMA_CONTEXT_LENGTH=32768" in install_node._drop_in()
 
 
-def test_the_drop_in_says_it_is_generated():
+def test_the_drop_in_says_it_is_generated() -> None:
     """Someone will edit it on the machine, and it is rewritten on deploy."""
     assert "overwritten" in install_node._drop_in()
 
 
-def test_no_systemd_skips_the_server_rather_than_failing(monkeypatch, caplog):
+def test_no_systemd_skips_the_server_rather_than_failing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """A container has nothing to manage and nothing to start. The install
     still has to finish and say what a real node would have got — this is the
     path `scripts/test_fresh_install.py` takes."""
@@ -75,7 +83,7 @@ def test_no_systemd_skips_the_server_rather_than_failing(monkeypatch, caplog):
     assert "Skipping the model server" in caplog.text
 
 
-def test_a_failed_ollama_install_names_the_command_to_run(monkeypatch):
+def test_a_failed_ollama_install_names_the_command_to_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """The one genuinely fatal step: without a server there is no node."""
 
     class Failed:
@@ -93,7 +101,9 @@ def test_a_failed_ollama_install_names_the_command_to_run(monkeypatch):
     assert "ollama.com/install.sh" in str(raised.value)
 
 
-def test_a_model_that_will_not_pull_is_a_warning_not_a_failure(monkeypatch, caplog):
+def test_a_model_that_will_not_pull_is_a_warning_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The node is installed either way, and the fix is one command — better
     said here than by a run failing days later."""
 
@@ -111,7 +121,9 @@ def test_a_model_that_will_not_pull_is_a_warning_not_a_failure(monkeypatch, capl
     assert "ollama pull qwen2.5-coder:7b" in caplog.text
 
 
-def test_a_missing_driver_is_reported_with_the_command(monkeypatch, caplog):
+def test_a_missing_driver_is_reported_with_the_command(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """Never a failure: a node with no GPU still serves, on the CPU, slowly.
     What it must not be is silent about why."""
     monkeypatch.setattr(install_node.shutil, "which", lambda _name: None)
@@ -123,7 +135,7 @@ def test_a_missing_driver_is_reported_with_the_command(monkeypatch, caplog):
     assert "ubuntu-drivers install" in caplog.text
 
 
-def test_addresses_are_offered_lan_first(monkeypatch):
+def test_addresses_are_offered_lan_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """The order is the message: the head probes this list top down, so the
     route that costs one hop has to come before the one that costs WireGuard
     and a coordination server."""
@@ -138,7 +150,7 @@ def test_addresses_are_offered_lan_first(monkeypatch):
     assert install_node.addresses() == ["192.168.1.155", "100.120.132.42"]
 
 
-def test_addresses_nothing_can_route_to_are_left_out(monkeypatch):
+def test_addresses_nothing_can_route_to_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
     """Docker's bridge is reachable from nowhere but this machine, and a
     link-local address is worse than useless to a head: it resolves, and then
     it does not work."""
@@ -153,7 +165,7 @@ def test_addresses_nothing_can_route_to_are_left_out(monkeypatch):
     assert install_node.addresses() == []
 
 
-def test_the_head_flag_is_read_in_either_spelling(monkeypatch):
+def test_the_head_flag_is_read_in_either_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
     for argv in (
         ["--role=node", "--head", "http://homebox-core:8787"],
         ["--head=http://homebox-core:8787/", "--role=node"],
@@ -162,7 +174,7 @@ def test_the_head_flag_is_read_in_either_spelling(monkeypatch):
         assert install_node._head_argument() == "http://homebox-core:8787"
 
 
-def test_no_head_flag_is_not_an_error(monkeypatch):
+def test_no_head_flag_is_not_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """A node installed without one still serves models. It is simply
     invisible until someone points a head at it."""
     monkeypatch.setattr(install_node.sys, "argv", ["install", "--role=node"])
@@ -170,7 +182,9 @@ def test_no_head_flag_is_not_an_error(monkeypatch):
     assert install_node._head_argument() is None
 
 
-def test_an_unregistered_node_says_how_to_register(monkeypatch, caplog):
+def test_an_unregistered_node_says_how_to_register(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.delenv("WORKBENCH_HEAD_URL", raising=False)
     monkeypatch.setattr(install_node, "head_url", lambda: None)
 
@@ -180,14 +194,16 @@ def test_an_unregistered_node_says_how_to_register(monkeypatch, caplog):
     assert "--head" in caplog.text
 
 
-def test_a_head_that_is_off_does_not_fail_the_install(monkeypatch, caplog):
+def test_a_head_that_is_off_does_not_fail_the_install(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The node still serves models, and its deploy timer tries again in five
     minutes. What it must not do is stay quiet about having failed."""
     monkeypatch.setattr(install_node, "head_url", lambda: "http://homebox-core:8787")
     monkeypatch.setattr(install_node, "addresses", lambda: ["192.168.1.155"])
     monkeypatch.setattr(install_node, "gpu_description", lambda: None)
 
-    def refuse(*args, **kwargs):
+    def refuse(*args: object, **kwargs: object) -> Never:
         raise install_node.urllib.error.URLError("connection refused")
 
     monkeypatch.setattr(install_node.urllib.request, "urlopen", refuse)
@@ -199,7 +215,7 @@ def test_a_head_that_is_off_does_not_fail_the_install(monkeypatch, caplog):
     assert "try again" in caplog.text
 
 
-def test_the_lan_address_is_preferred_over_the_tailnet_one(monkeypatch):
+def test_the_lan_address_is_preferred_over_the_tailnet_one(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hint printed at the end of an install. The LAN address is the direct
     route between two machines in the same house; the tailnet one is the
     fallback, and printing it here would send the head the long way round."""
@@ -214,7 +230,7 @@ def test_the_lan_address_is_preferred_over_the_tailnet_one(monkeypatch):
     assert install_node._lan_address() == "192.168.1.153"
 
 
-def test_no_address_is_better_than_a_wrong_one(monkeypatch):
+def test_no_address_is_better_than_a_wrong_one(monkeypatch: pytest.MonkeyPatch) -> None:
     class Nothing:
         returncode = 0
         stdout = "100.115.84.59\n"
@@ -225,7 +241,7 @@ def test_no_address_is_better_than_a_wrong_one(monkeypatch):
     assert install_node._lan_address() is None
 
 
-def test_the_capabilities_flag_is_read_in_either_spelling(monkeypatch):
+def test_the_capabilities_flag_is_read_in_either_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
     for argv in (
         ["--role=node", "--capabilities", "inference,gaming"],
         ["--capabilities=inference, gaming", "--role=node"],
@@ -234,7 +250,7 @@ def test_the_capabilities_flag_is_read_in_either_spelling(monkeypatch):
         assert install_node._capabilities_argument() == ["inference", "gaming"]
 
 
-def test_no_capabilities_flag_leaves_the_declaration_alone(monkeypatch):
+def test_no_capabilities_flag_leaves_the_declaration_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     """A re-install that says nothing must offer exactly what it offered
     before, the way `--head` does. None is 'do not touch', not 'the default'."""
     monkeypatch.setattr(install_node.sys, "argv", ["install", "--role=node"])
@@ -242,7 +258,9 @@ def test_no_capabilities_flag_leaves_the_declaration_alone(monkeypatch):
     assert install_node._capabilities_argument() is None
 
 
-def test_a_misspelled_capability_is_refused_rather_than_dropped(monkeypatch):
+def test_a_misspelled_capability_is_refused_rather_than_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Reading the marker warns and ignores, because a machine that already has
     one must keep working. Typing the flag now is different: silently accepting
     it would hand someone a node that serves no models and says nothing."""
@@ -255,14 +273,18 @@ def test_a_misspelled_capability_is_refused_rather_than_dropped(monkeypatch):
     assert "inference" in str(refused.value)  # names what it should have been
 
 
-def test_a_node_offers_what_it_declared_when_the_server_answers(monkeypatch):
+def test_a_node_offers_what_it_declared_when_the_server_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(install_node, "declared_capabilities", lambda: ["inference", "gaming"])
     monkeypatch.setattr(install_node, "_endpoint_answers", lambda *a, **k: True)
 
     assert install_node.capabilities() == ["inference", "gaming"]
 
 
-def test_a_node_withdraws_inference_when_its_server_is_silent(monkeypatch):
+def test_a_node_withdraws_inference_when_its_server_is_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The whole feature, in one assertion. A game has the card, or ollama
     died, or the disk filled — the head must stop sending runs either way."""
     monkeypatch.setattr(install_node, "declared_capabilities", lambda: ["inference", "gaming"])
@@ -271,7 +293,7 @@ def test_a_node_withdraws_inference_when_its_server_is_silent(monkeypatch):
     assert install_node.capabilities() == ["gaming"]
 
 
-def test_a_plain_node_with_a_dead_server_offers_nothing(monkeypatch):
+def test_a_plain_node_with_a_dead_server_offers_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty list rather than a stale claim. This is the case that used to
     be wrong: the node went on advertising inference, and every run paid a
     probe and then failed."""
@@ -281,11 +303,11 @@ def test_a_plain_node_with_a_dead_server_offers_nothing(monkeypatch):
     assert install_node.capabilities() == []
 
 
-def test_a_node_that_never_serves_models_is_not_probed(monkeypatch):
+def test_a_node_that_never_serves_models_is_not_probed(monkeypatch: pytest.MonkeyPatch) -> None:
     """A gaming-only node should not pay a loopback timeout on every tick."""
     monkeypatch.setattr(install_node, "declared_capabilities", lambda: ["gaming"])
 
-    def fail(*args, **kwargs):
+    def fail(*args: object, **kwargs: object) -> Never:
         raise AssertionError("probed the endpoint on a node that declared no inference")
 
     monkeypatch.setattr(install_node, "_endpoint_answers", fail)
@@ -293,7 +315,9 @@ def test_a_node_that_never_serves_models_is_not_probed(monkeypatch):
     assert install_node.capabilities() == ["gaming"]
 
 
-def test_registration_sends_what_is_offered_now_not_what_was_declared(monkeypatch):
+def test_registration_sends_what_is_offered_now_not_what_was_declared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The payload is the derived list. Sending the declared one would put the
     burden on the head to guess which half of it is currently true."""
     sent = {}
@@ -306,13 +330,14 @@ def test_registration_sends_what_is_offered_now_not_what_was_declared(monkeypatc
     class Answer:
         status = 200
 
-        def __enter__(self):
+        def __enter__(self) -> Self:
             return self
 
-        def __exit__(self, *exc):
+        def __exit__(self, *exc: object) -> bool:
             return False
 
-    def capture(request, timeout=None):
+    def capture(request: urllib.request.Request, timeout: float | None = None) -> Answer:
+        assert isinstance(request.data, bytes)
         sent.update(install_node.json.loads(request.data))
         return Answer()
 
@@ -322,7 +347,7 @@ def test_registration_sends_what_is_offered_now_not_what_was_declared(monkeypatc
     assert sent["capabilities"] == ["gaming"]
 
 
-def test_the_gaming_user_flag_is_read_in_either_spelling(monkeypatch):
+def test_the_gaming_user_flag_is_read_in_either_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
     for argv in (
         ["--role=node", "--gaming-user", "ian"],
         ["--gaming-user=ian", "--role=node"],
@@ -331,7 +356,7 @@ def test_the_gaming_user_flag_is_read_in_either_spelling(monkeypatch):
         assert install_node._gaming_user_argument() == "ian"
 
 
-def test_the_gaming_user_defaults_to_whoever_ran_sudo(monkeypatch):
+def test_the_gaming_user_defaults_to_whoever_ran_sudo(monkeypatch: pytest.MonkeyPatch) -> None:
     """Right almost always: the person running the installer on their own
     laptop is the person who will play on it."""
     monkeypatch.setattr(install_node.sys, "argv", ["install", "--role=node"])
@@ -340,7 +365,7 @@ def test_the_gaming_user_defaults_to_whoever_ran_sudo(monkeypatch):
     assert install_node._gaming_user_argument() == "ian"
 
 
-def test_no_sudo_user_and_no_flag_means_nobody(monkeypatch):
+def test_no_sudo_user_and_no_flag_means_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
     """Already root, or a container. Returning None is what makes the polkit
     step skip with a warning — guessing uid 1000 would write a Sunshine config
     into the wrong home, and the symptom is a stream that connects and captures
@@ -351,7 +376,9 @@ def test_no_sudo_user_and_no_flag_means_nobody(monkeypatch):
     assert install_node._gaming_user_argument() is None
 
 
-def test_no_systemd_skips_the_switch_rather_than_failing(monkeypatch, caplog):
+def test_no_systemd_skips_the_switch_rather_than_failing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The container path, mirroring the model server's. It must finish the
     install and say what a real node would have got."""
     monkeypatch.setattr(install_node, "systemd_is_running", lambda: False)
@@ -362,7 +389,7 @@ def test_no_systemd_skips_the_switch_rather_than_failing(monkeypatch, caplog):
     assert "hands its GPU to a game" in caplog.text
 
 
-def test_steam_already_installed_is_left_alone(monkeypatch):
+def test_steam_already_installed_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node.shutil, "which", lambda name: "/usr/bin/steam")
     monkeypatch.setattr(
         install_node, "run", lambda *a, **k: pytest.fail("should not touch apt at all")
@@ -371,7 +398,9 @@ def test_steam_already_installed_is_left_alone(monkeypatch):
     assert install_node.install_steam() is True
 
 
-def test_steam_install_enables_i386_only_when_not_already_enabled(monkeypatch):
+def test_steam_install_enables_i386_only_when_not_already_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -390,7 +419,7 @@ def test_steam_install_enables_i386_only_when_not_already_enabled(monkeypatch):
     assert ["apt-get", "install", "-y", install_node.STEAM_PACKAGE] in calls
 
 
-def test_steam_install_skips_i386_when_already_enabled(monkeypatch):
+def test_steam_install_skips_i386_when_already_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -409,7 +438,9 @@ def test_steam_install_skips_i386_when_already_enabled(monkeypatch):
     assert ["dpkg", "--add-architecture", "i386"] not in calls
 
 
-def test_a_failed_steam_install_is_a_warning_not_a_failure(monkeypatch, caplog):
+def test_a_failed_steam_install_is_a_warning_not_a_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     class Failed:
         returncode = 1
         stdout = ""
@@ -428,26 +459,33 @@ def test_a_failed_steam_install_is_a_warning_not_a_failure(monkeypatch, caplog):
     assert install_node.STEAM_PACKAGE in caplog.text
 
 
-def _subprocess_stub(architectures="i386\n", driver_version="595.91.07\n", driver_returncode=0):
+class _Completed:
+    """What `install_steam()` reads of a completed process."""
+
+    def __init__(self, stdout: str, returncode: int = 0) -> None:
+        self.stdout = stdout
+        self.returncode = returncode
+
+
+def _subprocess_stub(
+    architectures: str = "i386\n", driver_version: str = "595.91.07\n", driver_returncode: int = 0
+) -> Callable[..., _Completed]:
     """A fake `subprocess.run` that answers both calls `install_steam()` makes
     directly: the architecture probe and (inside `_nvidia_i386_gl_package()`)
     the driver-version query. Distinguished by argv, the same way the real
     two commands are distinguished by a real machine."""
 
-    class Result:
-        def __init__(self, stdout, returncode=0):
-            self.stdout = stdout
-            self.returncode = returncode
-
-    def fake_run(argv, **kwargs):
+    def fake_run(argv: Sequence[str], **_kwargs: object) -> _Completed:
         if argv[0] == "nvidia-smi":
-            return Result(driver_version, driver_returncode)
-        return Result(architectures)
+            return _Completed(driver_version, driver_returncode)
+        return _Completed(architectures)
 
     return fake_run
 
 
-def test_steam_install_installs_the_i386_nvidia_libs_when_there_is_a_gpu(monkeypatch):
+def test_steam_install_installs_the_i386_nvidia_libs_when_there_is_a_gpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Found the hard way: without this, Steam's postinst blocks on an
     interactive debconf prompt asking for exactly this package."""
 
@@ -473,7 +511,7 @@ def test_steam_install_installs_the_i386_nvidia_libs_when_there_is_a_gpu(monkeyp
     )
 
 
-def test_steam_install_skips_the_nvidia_libs_with_no_gpu(monkeypatch):
+def test_steam_install_skips_the_nvidia_libs_with_no_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -489,7 +527,9 @@ def test_steam_install_skips_the_nvidia_libs_with_no_gpu(monkeypatch):
     assert not any(argv[0] == "apt-get" and "libnvidia-gl" in argv[-1] for argv in calls)
 
 
-def test_a_failed_nvidia_i386_install_does_not_block_steam(monkeypatch, caplog):
+def test_a_failed_nvidia_i386_install_does_not_block_steam(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """The exact package name is a property of the driver series, which
     changes — a wrong guess must not cost the rest of the install."""
 
@@ -498,7 +538,7 @@ def test_a_failed_nvidia_i386_install_does_not_block_steam(monkeypatch, caplog):
         stdout = ""
         stderr = ""
 
-    def fake_run(argv, **kwargs):
+    def fake_run(argv: Sequence[str], **kwargs: object) -> Ok:
         if argv == ["apt-get", "install", "-y", "libnvidia-gl-595:i386"]:
             raise InstallError("no such package")
         return Ok()
@@ -517,7 +557,9 @@ def test_a_failed_nvidia_i386_install_does_not_block_steam(monkeypatch, caplog):
     assert "libnvidia-gl-595:i386" in caplog.text
 
 
-def test_nvidia_i386_package_tracks_the_installed_driver_series(monkeypatch):
+def test_nvidia_i386_package_tracks_the_installed_driver_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`595.91.07` -> `595` -> `libnvidia-gl-595:i386` — matching the same
     series already installed in 64-bit, not a name fixed at write time."""
     monkeypatch.setattr(
@@ -526,19 +568,21 @@ def test_nvidia_i386_package_tracks_the_installed_driver_series(monkeypatch):
     assert install_node._nvidia_i386_gl_package() == "libnvidia-gl-610:i386"
 
 
-def test_no_driver_version_reported_skips_cleanly(monkeypatch):
+def test_no_driver_version_reported_skips_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node.subprocess, "run", _subprocess_stub(driver_returncode=1))
     assert install_node._nvidia_i386_gl_package() is None
 
 
-def test_a_raising_steam_install_is_a_warning_not_a_crash(monkeypatch, caplog):
+def test_a_raising_steam_install_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """`install.run()` raises `InstallError` rather than returning a nonzero
     result, so this must be caught, not left to abort the whole installer."""
 
     class Architectures:
         stdout = "i386\n"
 
-    def fake_run(argv, **kwargs):
+    def fake_run(argv: Sequence[str], **kwargs: object) -> Never:
         raise InstallError("no space left on device")
 
     monkeypatch.setattr(install_node.shutil, "which", lambda name: None)
@@ -551,7 +595,9 @@ def test_a_raising_steam_install_is_a_warning_not_a_crash(monkeypatch, caplog):
     assert install_node.STEAM_PACKAGE in caplog.text
 
 
-def test_sunshine_install_adds_the_cloudsmith_repo_then_the_package(monkeypatch):
+def test_sunshine_install_adds_the_cloudsmith_repo_then_the_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -571,8 +617,10 @@ def test_sunshine_install_adds_the_cloudsmith_repo_then_the_package(monkeypatch)
     assert calls[1] == ["apt-get", "install", "-y", "sunshine"]
 
 
-def test_a_raising_sunshine_repo_add_is_a_warning_not_a_crash(monkeypatch, caplog):
-    def fake_run(argv, **kwargs):
+def test_a_raising_sunshine_repo_add_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fake_run(argv: Sequence[str], **kwargs: object) -> Never:
         raise InstallError("could not resolve host")
 
     monkeypatch.setattr(install_node.shutil, "which", lambda name: None)
@@ -584,7 +632,7 @@ def test_a_raising_sunshine_repo_add_is_a_warning_not_a_crash(monkeypatch, caplo
     assert "LizardByte" in caplog.text
 
 
-def test_sunshine_already_installed_skips_the_download(monkeypatch):
+def test_sunshine_already_installed_skips_the_download(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node.shutil, "which", lambda name: "/usr/bin/sunshine")
     monkeypatch.setattr(
         install_node, "run", lambda *a, **k: pytest.fail("should not download anything")
@@ -594,7 +642,9 @@ def test_sunshine_already_installed_skips_the_download(monkeypatch):
     assert install_node.install_sunshine() is True
 
 
-def test_sunshine_install_grants_only_the_groups_not_already_held(monkeypatch):
+def test_sunshine_install_grants_only_the_groups_not_already_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -620,7 +670,9 @@ def test_sunshine_install_grants_only_the_groups_not_already_held(monkeypatch):
     assert len(restarted) == 1
 
 
-def test_sunshine_install_skips_the_restart_when_nothing_changed(monkeypatch):
+def test_sunshine_install_skips_the_restart_when_nothing_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Ok:
         returncode = 0
         stdout = ""
@@ -639,7 +691,9 @@ def test_sunshine_install_skips_the_restart_when_nothing_changed(monkeypatch):
     assert install_node.install_sunshine() is True
 
 
-def test_no_gaming_user_skips_granting_groups(monkeypatch, caplog):
+def test_no_gaming_user_skips_granting_groups(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(install_node.shutil, "which", lambda name: "/usr/bin/sunshine")
     monkeypatch.setattr(install_node, "gaming_user", lambda: None)
     monkeypatch.setattr(
@@ -652,7 +706,7 @@ def test_no_gaming_user_skips_granting_groups(monkeypatch, caplog):
     assert "no gaming user recorded" in caplog.text
 
 
-def test_linger_is_only_enabled_once(monkeypatch):
+def test_linger_is_only_enabled_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     monkeypatch.setattr(install_node, "_linger_enabled", lambda player: False)
     monkeypatch.setattr(install_node, "run", lambda argv, **k: calls.append(argv))
@@ -662,7 +716,7 @@ def test_linger_is_only_enabled_once(monkeypatch):
     assert calls == [["loginctl", "enable-linger", "ian"]]
 
 
-def test_linger_already_enabled_is_left_alone(monkeypatch):
+def test_linger_already_enabled_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node, "_linger_enabled", lambda player: True)
     monkeypatch.setattr(
         install_node,
@@ -673,7 +727,9 @@ def test_linger_already_enabled_is_left_alone(monkeypatch):
     install_node._ensure_linger("ian")  # must not raise
 
 
-def test_a_failed_sunshine_enable_is_a_warning_not_a_crash(monkeypatch, tmp_path, caplog):
+def test_a_failed_sunshine_enable_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     real = pwd.getpwuid(os.getuid())
     fake_account = pwd.struct_passwd(
         (
@@ -704,12 +760,14 @@ def test_a_failed_sunshine_enable_is_a_warning_not_a_crash(monkeypatch, tmp_path
     assert install_node.SUNSHINE_UNIT_NAME in caplog.text
 
 
-def test_no_gaming_user_skips_configuring_the_prep_command(monkeypatch):
+def test_no_gaming_user_skips_configuring_the_prep_command(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node, "gaming_user", lambda: None)
     assert install_node.configure_sunshine_prep_command() is False
 
 
-def test_the_prep_command_starts_and_stops_the_switch(monkeypatch, tmp_path):
+def test_the_prep_command_starts_and_stops_the_switch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Wired to the same two commands the polkit rule already lets the gaming
     user run without sudo — hence `elevated: False`, not a password Sunshine
     has no way to supply."""
@@ -765,7 +823,9 @@ def test_the_prep_command_starts_and_stops_the_switch(monkeypatch, tmp_path):
     assert ["systemctl", "--user", "enable", "--now", install_node.SUNSHINE_UNIT_NAME] in enabled
 
 
-def test_an_unchanged_prep_command_still_ensures_sunshine_is_enabled(monkeypatch, tmp_path):
+def test_an_unchanged_prep_command_still_ensures_sunshine_is_enabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Found the hard way: skipping `enable --now` on an unchanged file left
     Sunshine enabled-but-stopped whenever something else in the same install
     (a group grant's `restart_user_manager`) stopped it in between. The
@@ -812,7 +872,9 @@ def test_an_unchanged_prep_command_still_ensures_sunshine_is_enabled(monkeypatch
     assert ["systemctl", "--user", "enable", "--now", install_node.SUNSHINE_UNIT_NAME] in enabled
 
 
-def test_sunshine_is_wanted_by_a_target_a_headless_node_actually_reaches(monkeypatch, tmp_path):
+def test_sunshine_is_wanted_by_a_target_a_headless_node_actually_reaches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The bug this pins down was invisible until a reboot.
 
     Sunshine ships `WantedBy=graphical-session.target`. A gaming node never
@@ -865,7 +927,9 @@ def test_sunshine_is_wanted_by_a_target_a_headless_node_actually_reaches(monkeyp
     assert "/tmp/.X11-unix/X0" in body
 
 
-def test_the_autostart_link_is_made_even_when_the_dropin_is_unchanged(monkeypatch, tmp_path):
+def test_the_autostart_link_is_made_even_when_the_dropin_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Same lesson as `enable --now`, one level up: the drop-in's content and
     whether the symlink exists are two different questions, and only the
     second one keeps a node streaming after a reboot."""
@@ -907,7 +971,7 @@ def test_the_autostart_link_is_made_even_when_the_dropin_is_unchanged(monkeypatc
     ] in calls
 
 
-def test_sunshine_presents_a_pro_controller_whatever_was_set_by_hand():
+def test_sunshine_presents_a_pro_controller_whatever_was_set_by_hand() -> None:
     """Found set to `x360` by hand, which made Steam see an Xbox pad while a
     Pro Controller was in someone's hands."""
     conf = install_node._sunshine_conf_with_prep(
@@ -919,7 +983,9 @@ def test_sunshine_presents_a_pro_controller_whatever_was_set_by_hand():
     assert "min_log_level = 2" in conf
 
 
-def test_a_deploy_converges_sunshine_conf_without_restarting_it(monkeypatch, tmp_path):
+def test_a_deploy_converges_sunshine_conf_without_restarting_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     import pwd as _pwd
 
     real = _pwd.getpwuid(os.getuid())
@@ -940,7 +1006,9 @@ def test_a_deploy_converges_sunshine_conf_without_restarting_it(monkeypatch, tmp
     assert install_node.converge_sunshine_conf() is False
 
 
-def test_an_existing_sunshine_conf_keeps_its_other_settings(monkeypatch):
+def test_an_existing_sunshine_conf_keeps_its_other_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Sunshine rewrites this whole file itself whenever anyone saves from its
     web UI, so this has to converge rather than stack up a duplicate key per
     install — and it must not eat the settings a person put there."""
@@ -962,7 +1030,9 @@ def test_an_existing_sunshine_conf_keeps_its_other_settings(monkeypatch):
     assert "workbench-gaming.service" not in moved
 
 
-def test_a_client_node_does_not_claim_to_serve_a_model(monkeypatch, caplog):
+def test_a_client_node_does_not_claim_to_serve_a_model(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """It used to. A client node finished its install announcing that it was
     "serving qwen3:8b" at a loopback endpoint nothing listened on, and told the
     reader to point a head at it. Every word false, printed in bold, by an
@@ -983,7 +1053,9 @@ def test_a_client_node_does_not_claim_to_serve_a_model(monkeypatch, caplog):
     assert "192.168.1.155" in caplog.text
 
 
-def test_an_inference_node_still_gets_its_endpoint_and_commands(monkeypatch, caplog):
+def test_an_inference_node_still_gets_its_endpoint_and_commands(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(install_node, "is_inference_node", lambda: True)
     monkeypatch.setattr(install_node, "is_gaming_node", lambda: False)
     monkeypatch.setattr(install_node, "is_client_node", lambda: False)
@@ -995,7 +1067,7 @@ def test_an_inference_node_still_gets_its_endpoint_and_commands(monkeypatch, cap
     assert "ollama" in caplog.text
 
 
-def test_the_client_unit_renders_without_a_compositor(monkeypatch):
+def test_the_client_unit_renders_without_a_compositor(monkeypatch: pytest.MonkeyPatch) -> None:
     """The client must be drivable from a script. moonlight-qt is not: it
     ignores --video-decoder, ignores videodecoderselection in its own config
     file, and shows its pairing PIN only in a GUI dialog - unobtainable over
@@ -1018,7 +1090,9 @@ def test_the_client_unit_renders_without_a_compositor(monkeypatch):
     assert "WantedBy=multi-user.target" in unit
 
 
-def test_no_fan_gpio_means_no_overlay_is_written(monkeypatch, tmp_path):
+def test_no_fan_gpio_means_no_overlay_is_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The most important case. A node with no fan, or one wired straight to
     5V with no control line, must not get a `gpio-fan` overlay: an overlay
     naming a pin that controls nothing looks exactly like working thermal
@@ -1031,7 +1105,9 @@ def test_no_fan_gpio_means_no_overlay_is_written(monkeypatch, tmp_path):
     assert written == []
 
 
-def test_the_fan_overlay_names_the_recorded_pin(monkeypatch, tmp_path):
+def test_the_fan_overlay_names_the_recorded_pin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     config = tmp_path / "config.txt"
     config.write_text("dtparam=audio=on\n")
     monkeypatch.setattr(install_node, "fan_gpio", lambda: 14)
@@ -1047,7 +1123,9 @@ def test_the_fan_overlay_names_the_recorded_pin(monkeypatch, tmp_path):
     assert "dtparam=audio=on" in written["body"]
 
 
-def test_rewriting_the_fan_overlay_replaces_rather_than_appends(monkeypatch, tmp_path):
+def test_rewriting_the_fan_overlay_replaces_rather_than_appends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A re-install must converge. Appending would stack a second overlay per
     run, and two gpio-fan overlays on one pin is not twice the cooling."""
     config = tmp_path / "config.txt"
@@ -1071,7 +1149,9 @@ def test_rewriting_the_fan_overlay_replaces_rather_than_appends(monkeypatch, tmp
     assert "gpiopin=14" not in body["t"]
 
 
-def test_an_unchanged_fan_overlay_writes_nothing(monkeypatch, tmp_path):
+def test_an_unchanged_fan_overlay_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     config = tmp_path / "config.txt"
     monkeypatch.setattr(install_node, "BOOT_CONFIG", config)
     monkeypatch.setattr(install_node, "fan_gpio", lambda: 14)
@@ -1087,26 +1167,26 @@ def test_an_unchanged_fan_overlay_writes_nothing(monkeypatch, tmp_path):
     assert install_node.configure_fan() is False
 
 
-def test_the_fan_pin_argument_is_parsed_in_both_spellings(monkeypatch):
+def test_the_fan_pin_argument_is_parsed_in_both_spellings(monkeypatch: pytest.MonkeyPatch) -> None:
     for argv in (["--fan-gpio", "14"], ["--fan-gpio=14"]):
         monkeypatch.setattr(install_node.sys, "argv", ["install_node.py", *argv])
         assert install_node._fan_gpio_argument() == 14
 
 
-def test_a_nonsense_fan_pin_is_refused_rather_than_ignored(monkeypatch):
+def test_a_nonsense_fan_pin_is_refused_rather_than_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node.sys, "argv", ["install_node.py", "--fan-gpio=banana"])
     with pytest.raises(install_node.InstallError):
         install_node._fan_gpio_argument()
 
 
-def test_the_client_grants_journal_access_so_its_doctor_check_can_answer():
+def test_the_client_grants_journal_access_so_its_doctor_check_can_answer() -> None:
     """Without `systemd-journal` the service account cannot open the unit's
     journal, so the decoder check reports `unknown` forever whatever the
     machine is doing - a check occupying the space where an answer would go."""
     assert "systemd-journal" in install_node.CLIENT_GROUPS
 
 
-def test_a_built_client_is_not_rebuilt(monkeypatch):
+def test_a_built_client_is_not_rebuilt(monkeypatch: pytest.MonkeyPatch) -> None:
     """Idempotent on the only check that means anything: does the binary run."""
     monkeypatch.setattr(install_node.shutil, "which", lambda name: "/usr/local/bin/moonlight")
     monkeypatch.setattr(
@@ -1116,7 +1196,7 @@ def test_a_built_client_is_not_rebuilt(monkeypatch):
     assert install_node.build_moonlight(pwd.getpwuid(os.getuid())) is True
 
 
-def test_client_audio_is_pushed_out_of_hdmi(monkeypatch):
+def test_client_audio_is_pushed_out_of_hdmi(monkeypatch: pytest.MonkeyPatch) -> None:
     """PipeWire's default on a Pi is the 3.5mm jack, which on a machine wired to
     a television by one HDMI cable is always wrong - and silently so: the
     stream carries perfect audio to a socket with nothing in it. Hit twice on
@@ -1143,7 +1223,9 @@ def test_client_audio_is_pushed_out_of_hdmi(monkeypatch):
     assert ["wpctl", "set-default", "68"] not in calls
 
 
-def test_no_hdmi_sink_is_a_warning_not_a_crash(monkeypatch, caplog):
+def test_no_hdmi_sink_is_a_warning_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     real = pwd.getpwuid(os.getuid())
 
     class Listing:
@@ -1159,7 +1241,9 @@ def test_no_hdmi_sink_is_a_warning_not_a_crash(monkeypatch, caplog):
     assert "silent" in caplog.text
 
 
-def test_the_client_unit_grants_the_groups_the_display_needs(monkeypatch):
+def test_the_client_unit_grants_the_groups_the_display_needs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`video`/`render` open the DRM devices, `input` is the virtual gamepad,
     `audio` is the HDMI sink. A missing group here is invisible until the one
     path that needed it is the one that breaks."""
@@ -1171,20 +1255,26 @@ def test_the_client_unit_grants_the_groups_the_display_needs(monkeypatch):
         assert group in unit
 
 
-def test_the_stream_host_argument_is_parsed_in_both_spellings(monkeypatch):
+def test_the_stream_host_argument_is_parsed_in_both_spellings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     for argv in (["--stream-host", "node-1"], ["--stream-host=node-1"]):
         monkeypatch.setattr(install_node.sys, "argv", ["install_node.py", *argv])
         assert install_node._stream_host_argument() == "node-1"
 
 
-def test_saying_nothing_about_the_stream_host_leaves_it_alone(monkeypatch):
+def test_saying_nothing_about_the_stream_host_leaves_it_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Same rule as `--head`: a re-install that does not mention it must leave
     a client streaming from exactly what it streamed from before."""
     monkeypatch.setattr(install_node.sys, "argv", ["install_node.py", "--role=node"])
     assert install_node._stream_host_argument() is None
 
 
-def test_a_client_with_no_stream_host_writes_no_unit(monkeypatch, caplog):
+def test_a_client_with_no_stream_host_writes_no_unit(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """Refused rather than guessed. A unit pointed at nothing would restart
     every five seconds forever, which is a worse way to learn the same thing."""
     monkeypatch.setattr(install_node, "systemd_is_running", lambda: True)
@@ -1213,7 +1303,7 @@ def test_a_client_with_no_stream_host_writes_no_unit(monkeypatch, caplog):
     assert "stream host" in caplog.text
 
 
-def test_install_gaming_runs_every_step_in_order(monkeypatch):
+def test_install_gaming_runs_every_step_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch's authorisation, a render surface, Steam, Sunshine, audio,
     then wiring Sunshine into the switch — in that order, because Sunshine's
     config names a unit that has to already be installable by the time it is
@@ -1251,7 +1341,7 @@ def test_install_gaming_runs_every_step_in_order(monkeypatch):
 
 
 @pytest.fixture
-def client_unit(tmp_path, monkeypatch):
+def client_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[list[str]]]:
     """A client node whose unit lives in this test's own systemd directory."""
     monkeypatch.setattr(install_node, "SYSTEMD_DIR", tmp_path)
     monkeypatch.setattr(install_node, "systemd_is_running", lambda: True)
@@ -1268,7 +1358,9 @@ def client_unit(tmp_path, monkeypatch):
     return tmp_path / install_node.CLIENT_UNIT_NAME, commands
 
 
-def test_a_stale_client_unit_is_rewritten_and_restarted(client_unit):
+def test_a_stale_client_unit_is_rewritten_and_restarted(
+    client_unit: tuple[Path, Sequence[Sequence[str]]],
+) -> None:
     """The Pi that ran `moonlight-qt` for twelve days after the change to
     Moonlight Embedded had deployed: the deploy never rewrote the unit, and a
     reload alone would have left the old process running anyway."""
@@ -1283,7 +1375,9 @@ def test_a_stale_client_unit_is_rewritten_and_restarted(client_unit):
     assert ["systemctl", "try-restart", install_node.CLIENT_UNIT_NAME] in commands
 
 
-def test_a_current_client_unit_is_left_alone(client_unit):
+def test_a_current_client_unit_is_left_alone(
+    client_unit: tuple[Path, list[list[str]]],
+) -> None:
     """Every deploy tick asks, so an unchanged unit must cost nothing - and
     above all must not restart a stream somebody is watching."""
     _, commands = client_unit
@@ -1294,7 +1388,11 @@ def test_a_current_client_unit_is_left_alone(client_unit):
     assert commands == []
 
 
-def test_a_client_without_moonlight_embedded_keeps_its_old_unit(client_unit, monkeypatch, caplog):
+def test_a_client_without_moonlight_embedded_keeps_its_old_unit(
+    client_unit: tuple[Path, Sequence[Sequence[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A node installed before Moonlight Embedded existed. Pointing its unit at
     a binary it does not have trades an idle client for one restarting every
     five seconds; the installer builds it, and a deploy must not pretend to."""
@@ -1312,7 +1410,7 @@ def test_a_client_without_moonlight_embedded_keeps_its_old_unit(client_unit, mon
 
 
 @pytest.fixture
-def steam_session(tmp_path, monkeypatch):
+def steam_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[list[str]]]:
     """A gaming account whose home is this test's own, and a record of every
     `systemctl --user` call made on its behalf."""
     real = pwd.getpwuid(os.getuid())
@@ -1335,7 +1433,9 @@ def steam_session(tmp_path, monkeypatch):
     return tmp_path, calls
 
 
-def test_steam_runs_in_big_picture_with_its_menus_on_the_cpu(steam_session):
+def test_steam_runs_in_big_picture_with_its_menus_on_the_cpu(
+    steam_session: tuple[Path, Sequence[Sequence[str]]],
+) -> None:
     """Big Picture drew a full-screen black window on a laptop with Intel
     graphics beside the NVIDIA card: Steam's browser picked the one with no
     screen. `-cef-disable-gpu` is what made it draw."""
@@ -1350,7 +1450,9 @@ def test_steam_runs_in_big_picture_with_its_menus_on_the_cpu(steam_session):
     assert f"Environment=PATH={home / install_node.STEAM_ANSWER_DIR}:" in unit
 
 
-def test_the_first_run_answer_says_yes_to_steam_and_nothing_else(steam_session):
+def test_the_first_run_answer_says_yes_to_steam_and_nothing_else(
+    steam_session: tuple[Path, Sequence[Sequence[str]]],
+) -> None:
     """Run for real. It must accept the wrapper's "Steam installer" question -
     the wall that stopped Steam ever running on a machine nobody can click on -
     and must hand every other question to the real zenity."""
@@ -1369,7 +1471,9 @@ def test_the_first_run_answer_says_yes_to_steam_and_nothing_else(steam_session):
     assert os.access(script, os.X_OK)
 
 
-def test_a_deploy_enables_steam_and_never_restarts_it(steam_session):
+def test_a_deploy_enables_steam_and_never_restarts_it(
+    steam_session: tuple[Path, Sequence[Sequence[str]]],
+) -> None:
     """Restarting Steam ends whatever game it is running, and the gaming
     switch cannot say whether one is: the first real game here ran with it
     off. A deploy converges the unit for the next boot and touches nothing
@@ -1384,7 +1488,7 @@ def test_a_deploy_enables_steam_and_never_restarts_it(steam_session):
     assert ["systemctl", "--user", "enable", install_node.STEAM_UNIT_NAME] in calls
 
 
-def test_the_installer_starts_steam(steam_session):
+def test_the_installer_starts_steam(steam_session: tuple[Path, Sequence[Sequence[str]]]) -> None:
     _, calls = steam_session
 
     install_node.converge_steam_session(start=True)
@@ -1393,13 +1497,15 @@ def test_the_installer_starts_steam(steam_session):
 
 
 @pytest.mark.usefixtures("steam_session")
-def test_an_unchanged_steam_unit_is_not_rewritten():
+def test_an_unchanged_steam_unit_is_not_rewritten() -> None:
     install_node.converge_steam_session()
 
     assert install_node.converge_steam_session() is False
 
 
-def test_no_steam_means_no_steam_unit(steam_session, monkeypatch):
+def test_no_steam_means_no_steam_unit(
+    steam_session: tuple[Path, Sequence[Sequence[str]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     home, calls = steam_session
     monkeypatch.setattr(install_node.shutil, "which", lambda name: None)
 
@@ -1408,7 +1514,7 @@ def test_no_steam_means_no_steam_unit(steam_session, monkeypatch):
     assert not (home / ".config").exists()
 
 
-def test_a_client_unblocks_bluetooth_and_powers_it_on(monkeypatch):
+def test_a_client_unblocks_bluetooth_and_powers_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """Raspberry Pi OS ships the radio soft-blocked and systemd restores the
     block every boot, so `bluetoothctl power on` failed with a controller in
     hand and nothing saying why."""
@@ -1432,7 +1538,9 @@ def test_a_client_unblocks_bluetooth_and_powers_it_on(monkeypatch):
     assert powered == [["bluetoothctl", "power", "on"]]
 
 
-def test_a_radio_that_will_not_power_on_is_said_out_loud(monkeypatch, caplog):
+def test_a_radio_that_will_not_power_on_is_said_out_loud(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(install_node, "systemd_is_running", lambda: True)
     monkeypatch.setattr(install_node.shutil, "which", lambda name: f"/usr/sbin/{name}")
     monkeypatch.setattr(install_node, "run", lambda argv, **k: None)
@@ -1449,7 +1557,7 @@ def test_a_radio_that_will_not_power_on_is_said_out_loud(monkeypatch, caplog):
     assert "org.bluez.Error.Failed" in caplog.text
 
 
-def test_no_rfkill_means_nothing_to_unblock(monkeypatch):
+def test_no_rfkill_means_nothing_to_unblock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_node, "systemd_is_running", lambda: True)
     monkeypatch.setattr(install_node.shutil, "which", lambda name: None)
     monkeypatch.setattr(install_node, "run", lambda *a, **k: pytest.fail("nothing to run"))
@@ -1457,7 +1565,11 @@ def test_no_rfkill_means_nothing_to_unblock(monkeypatch):
     assert install_node.enable_bluetooth() is False
 
 
-def test_steam_is_found_where_the_deployer_cannot_see_it(steam_session, tmp_path, monkeypatch):
+def test_steam_is_found_where_the_deployer_cannot_see_it(
+    steam_session: tuple[Path, Sequence[Sequence[str]]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """What happened on homebox-node-1: `/usr/games` is on neither a systemd
     service's PATH nor sudo's, so the deploy looked for `steam`, did not find
     it, and skipped the unit without a word on a machine where it was
@@ -1475,7 +1587,7 @@ def test_steam_is_found_where_the_deployer_cannot_see_it(steam_session, tmp_path
     assert f"ExecStart={wrapper} -gamepadui -cef-disable-gpu" in unit
 
 
-def test_the_client_reads_controllers_through_the_kernel_so_its_mapping_applies():
+def test_the_client_reads_controllers_through_the_kernel_so_its_mapping_applies() -> None:
     """SDL's own HID driver ignores SDL_GAMECONTROLLERCONFIG; found after a
     fresh pairing, when A and B came out swapped with the mapping loaded."""
     import pwd as _pwd

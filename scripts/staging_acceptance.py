@@ -22,6 +22,7 @@ import argparse
 import logging
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def check_pages_render(results: Results) -> None:
         )
 
 
-def _linked_paths(client: httpx.Client, pages: list[str]) -> set[str]:
+def _linked_paths(client: httpx.Client, pages: Sequence[str]) -> set[str]:
     """Internal links found on the given pages, as a user would reach them."""
     found: set[str] = set()
     for page in pages:

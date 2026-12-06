@@ -1,22 +1,28 @@
 # Tests for named Claude logins functionality.
 
 
+from pathlib import Path
+
 import pytest
 
 from workbench.config import claude_login_dir, claude_login_names
 
 
 @pytest.fixture
-def tmp_workbench(tmp_path):
+def tmp_workbench(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_login_names_empty_when_no_directory(tmp_workbench, monkeypatch):
+def test_login_names_empty_when_no_directory(
+    tmp_workbench: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("workbench.config.agent_home", lambda: tmp_workbench)
     assert claude_login_names() == []
 
 
-def test_login_names_lists_and_sorts_directories(tmp_workbench, monkeypatch):
+def test_login_names_lists_and_sorts_directories(
+    tmp_workbench: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("workbench.config.agent_home", lambda: tmp_workbench)
     logs_dir = tmp_workbench / ".claude-logins"
     logs_dir.mkdir()
@@ -25,7 +31,9 @@ def test_login_names_lists_and_sorts_directories(tmp_workbench, monkeypatch):
     assert claude_login_names() == ["a@example.com", "z@example.com"]
 
 
-def test_login_dir_shows_existing_and_missing(tmp_workbench, monkeypatch):
+def test_login_dir_shows_existing_and_missing(
+    tmp_workbench: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("workbench.config.agent_home", lambda: tmp_workbench)
     logs_dir = tmp_workbench / ".claude-logins"
     logs_dir.mkdir()

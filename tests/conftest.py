@@ -6,11 +6,13 @@ running on. Module-scoped fixtures could not have stopped it: the call was in
 `test_deploy.py`.
 """
 
+from pathlib import Path
+
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def isolated_data_dir(tmp_path, monkeypatch):
+def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point `data/` at a temporary directory for the duration of a test.
 
     Anything derived from `database_path()` follows — the database, the clones,
@@ -29,7 +31,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_service_restarts(monkeypatch):
+def no_service_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never let a test restart a systemd service.
 
     Belt to the braces above: with `data/` isolated there is no marker to make

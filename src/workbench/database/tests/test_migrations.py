@@ -12,7 +12,9 @@ idea, cheap enough to run on every commit.
 """
 
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -27,7 +29,7 @@ from workbench.database.models import Project, Run, RunEvent, RunPhase, Task, Us
 
 
 @contextmanager
-def _connect(database):
+def _connect(database: Path) -> Iterator[sqlite3.Connection]:
     """A raw connection that commits on success *and* closes.
 
     `with sqlite3.connect(...) as connection:` only commits or rolls back — it
@@ -43,7 +45,7 @@ def _connect(database):
 
 
 @pytest.fixture
-def alembic_config(tmp_path, monkeypatch) -> Config:
+def alembic_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     """Alembic pointed at a scratch database rather than the developer's."""
     database = tmp_path / "migrate.db"
     monkeypatch.setenv("WORKBENCH_DB", str(database))
@@ -62,11 +64,13 @@ def revisions(config: Config) -> list[str]:
     return [revision.revision for revision in reversed(list(script.walk_revisions()))]
 
 
-def database_of(config: Config):
-    return config.attributes["database_path"]
+def database_of(config: Config) -> Path:
+    database = config.attributes["database_path"]
+    assert isinstance(database, Path)
+    return database
 
 
-def seed_previous_revision(database) -> None:
+def seed_previous_revision(database: Path) -> None:
     """Populate the tables as they exist one revision before head.
 
     Written as raw SQL on purpose. Using the ORM would insert against *today's*
@@ -88,7 +92,7 @@ def seed_previous_revision(database) -> None:
         )
 
 
-def test_every_revision_applies_in_order(alembic_config):
+def test_every_revision_applies_in_order(alembic_config: Config) -> None:
     """One at a time, not straight to head — a broken middle step is invisible
     when the whole chain is applied in one call."""
     for revision in revisions(alembic_config):
@@ -103,7 +107,7 @@ def test_every_revision_applies_in_order(alembic_config):
     assert {"users", "projects", "tasks", "runs", "run_events"} <= tables
 
 
-def test_upgrading_over_existing_rows_preserves_them(alembic_config):
+def test_upgrading_over_existing_rows_preserves_them(alembic_config: Config) -> None:
     """The case an empty-database migration test cannot fail on."""
     all_revisions = revisions(alembic_config)
     command.upgrade(alembic_config, all_revisions[-2])
@@ -119,7 +123,7 @@ def test_upgrading_over_existing_rows_preserves_them(alembic_config):
     assert projects == [("idm23", "workbench"), ("idm23", "other")]
 
 
-def test_columns_added_to_populated_tables_are_nullable(alembic_config):
+def test_columns_added_to_populated_tables_are_nullable(alembic_config: Config) -> None:
     """A NOT NULL column with no default cannot be added to existing rows.
 
     It passes on an empty table and fails on the server, which is the exact
@@ -137,7 +141,7 @@ def test_columns_added_to_populated_tables_are_nullable(alembic_config):
     assert rows == [(None, None), (None, None)]
 
 
-def test_dropping_a_column_keeps_the_rest_of_the_row(alembic_config):
+def test_dropping_a_column_keeps_the_rest_of_the_row(alembic_config: Config) -> None:
     """SQLite cannot DROP COLUMN in place, so Alembic rebuilds the table.
 
     A batch rewrite that gets the column list wrong silently loses data in the
@@ -163,7 +167,7 @@ def test_dropping_a_column_keeps_the_rest_of_the_row(alembic_config):
     assert {"owner", "repo", "github_url", "setup_command", "agent_backend"} <= columns
 
 
-def test_downgrade_and_upgrade_again_with_data_present(alembic_config):
+def test_downgrade_and_upgrade_again_with_data_present(alembic_config: Config) -> None:
     """Reversibility is what makes a bad deploy recoverable by hand."""
     all_revisions = revisions(alembic_config)
     command.upgrade(alembic_config, all_revisions[-2])
@@ -178,7 +182,7 @@ def test_downgrade_and_upgrade_again_with_data_present(alembic_config):
         assert connection.execute("SELECT count(*) FROM users").fetchone()[0] == 1
 
 
-def test_the_migrated_schema_accepts_todays_models(alembic_config):
+def test_the_migrated_schema_accepts_todays_models(alembic_config: Config) -> None:
     """The schema Alembic builds and the schema the app expects are the same.
 
     `alembic check` compares metadata; this writes a row through every relation
@@ -215,7 +219,7 @@ def test_the_migrated_schema_accepts_todays_models(alembic_config):
     engine.dispose()
 
 
-def test_foreign_keys_survive_the_batch_rewrites(alembic_config):
+def test_foreign_keys_survive_the_batch_rewrites(alembic_config: Config) -> None:
     """SQLite cannot ALTER most constraints, so Alembic rebuilds whole tables.
 
     A batch rewrite that forgets a foreign key leaves a schema that looks right
@@ -236,7 +240,7 @@ def test_foreign_keys_survive_the_batch_rewrites(alembic_config):
     assert keys["run_events"] == ["runs"]
 
 
-def test_cascade_still_bites_after_migrating(alembic_config):
+def test_cascade_still_bites_after_migrating(alembic_config: Config) -> None:
     """The end-to-end version of the check above, through real deletes."""
     command.upgrade(alembic_config, "head")
 
@@ -267,7 +271,7 @@ def test_cascade_still_bites_after_migrating(alembic_config):
     engine.dispose()
 
 
-def test_a_projects_own_conversation_cascades_too(alembic_config):
+def test_a_projects_own_conversation_cascades_too(alembic_config: Config) -> None:
     """The other shape a run can be: no task, `project_id` instead. A batch
     rewrite that only remembered `runs.task_id`'s foreign key would leave
     this one silently unenforced."""
