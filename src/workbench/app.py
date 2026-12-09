@@ -10,9 +10,10 @@ state, which keeps the app free of session middleware and a signing secret.
 """
 
 import socket
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
@@ -156,7 +157,8 @@ MAX_RENDERED_EVENTS = 500
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-class PageContext(TypedDict):
+@dataclass(frozen=True)
+class PageContext:
     """What every page's template is given, whatever else it shows."""
 
     rate_limits: list[RateLimitReading]
@@ -179,7 +181,7 @@ def _shared(db: Session) -> PageContext:
     There is deliberately no way for a page to switch either of them off. A
     warning some page could suppress is one you cannot trust the absence of.
     """
-    return {"rate_limits": latest_readings(db), "warnings": page_warnings()}
+    return PageContext(rate_limits=latest_readings(db), warnings=page_warnings())
 
 
 def _redirect(path: str, **messages: str | None) -> RedirectResponse:
@@ -262,11 +264,13 @@ def list_users(
         select(User).options(selectinload(User.projects)).order_by(User.name)
     ).all()
     nodes = known_nodes(db)
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "users.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "users": users,
             "head": {
                 "name": socket.gethostname(),
@@ -334,11 +338,13 @@ def show_services(
     unit names the installer itself writes, so a page opened on one never
     lists the other's units.
     """
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "services.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "services": running_services(db),
             "shells": active_shells(db),
             "systemd_available": systemd_available(),
@@ -381,11 +387,13 @@ def show_user(
     notice: str | None = None,
 ) -> HTMLResponse:
     user = _get_user_or_404(db, user_id)
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "user_detail.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "user": user,
             "error": error,
             "notice": notice,
@@ -572,11 +580,13 @@ def show_project(
     preferred_agent = agent_choice(project.agent_backend or default_agent_backend(), None)
     agent_default = preferred_agent if preferred_agent in choices else None
 
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "project_detail.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "project": project,
             "nodes": nodes,
             "archived_count": archived_count,
@@ -1266,11 +1276,13 @@ def show_run(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No run with id {run_id}.")
 
     events = fetch_events(db, run_id, after_seq=0, limit=MAX_RENDERED_EVENTS)
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "run_detail.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "run": run,
             "task": run.task,
             "project": run.task.project if run.task else run.project,
@@ -1364,11 +1376,13 @@ def show_archive(request: Request, db: DbSession, project_id: int) -> HTMLRespon
         .order_by(Task.position, Task.id)
     ).all()
 
+    shared = _shared(db)
     return templates.TemplateResponse(
         request,
         "project_archive.html",
         {
-            **_shared(db),
+            "rate_limits": shared.rate_limits,
+            "warnings": shared.warnings,
             "project": project,
             "nodes": flatten(build_tree(list(tasks))),
             "pr_urls": pr_url_by_task(db, project.id),

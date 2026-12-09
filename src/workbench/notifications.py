@@ -21,6 +21,7 @@ import json
 import logging
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -164,7 +165,15 @@ def notify(
     return sent
 
 
-def vapid_claims(site_url: str | None = None) -> dict[str, str | int]:
+@dataclass(frozen=True)
+class VapidClaims:
+    """What a push's signature asserts: who sends it, and until when (Unix seconds)."""
+
+    sub: str
+    exp: int
+
+
+def vapid_claims(site_url: str | None = None) -> VapidClaims:
     """What this machine asserts about itself when it signs a push.
 
     `sub` is contact information for whoever is sending, and a push service is
@@ -181,10 +190,9 @@ def vapid_claims(site_url: str | None = None) -> dict[str, str | int]:
     Its own function so all of this is testable without sending anything —
     which is how both of these should have been found.
     """
-    return {
-        "sub": vapid_subject(site_url),
-        "exp": int(time.time()) + VAPID_TOKEN_LIFETIME_SECONDS,
-    }
+    return VapidClaims(
+        sub=vapid_subject(site_url), exp=int(time.time()) + VAPID_TOKEN_LIFETIME_SECONDS
+    )
 
 
 def _send(device: DeviceSubscription, payload: str) -> bool:
@@ -195,6 +203,7 @@ def _send(device: DeviceSubscription, payload: str) -> bool:
     # a status.
     from pywebpush import WebPushException, webpush
 
+    claims = vapid_claims(device.site_url)
     try:
         webpush(
             subscription_info={
@@ -203,7 +212,7 @@ def _send(device: DeviceSubscription, payload: str) -> bool:
             },
             data=payload,
             vapid_private_key=vapid_private_key(),
-            vapid_claims=vapid_claims(device.site_url),
+            vapid_claims={"sub": claims.sub, "exp": claims.exp},
             timeout=SEND_TIMEOUT_SECONDS,
         )
     except WebPushException as error:
@@ -216,8 +225,7 @@ def _send(device: DeviceSubscription, payload: str) -> bool:
             device.last_error = f"The push service says this subscription is gone ({status})."
             logger.info("Subscription %s is gone; disabled.", device.id)
         else:
-            claimed = vapid_claims(device.site_url)["sub"]
-            device.last_error = f"{str(error)[:400]} (signed as {claimed})"
+            device.last_error = f"{str(error)[:400]} (signed as {claims.sub})"
             logger.warning("Push to %s failed: %s", device.id, error)
         return False
     except Exception as error:

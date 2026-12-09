@@ -7,8 +7,9 @@ notification must never do is affect the run it is about.
 """
 
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Never, TypedDict
+from typing import Never
 
 import pytest
 from sqlalchemy.orm import Session
@@ -72,7 +73,8 @@ def task(db: Session, user: User) -> Task:
     return item
 
 
-class Push(TypedDict):
+@dataclass(frozen=True)
+class Push:
     """One push that would have gone out: to which device, saying what."""
 
     device: DeviceSubscription
@@ -86,7 +88,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[Push]:
     monkeypatch.setattr(
         notifications,
         "_send",
-        lambda device, payload: posted.append({"device": device, "payload": payload}) or True,
+        lambda device, payload: posted.append(Push(device=device, payload=payload)) or True,
     )
     return posted
 
@@ -188,8 +190,8 @@ def test_a_run_ending_notifies_the_owner(
     finish_run(db, run, RunStatus.SUCCEEDED, summary="Done.")
 
     assert len(sent) == 1
-    assert "Add a healthz endpoint" in sent[0]["payload"]
-    assert f'"url": "/runs/{run.id}"' in sent[0]["payload"]
+    assert "Add a healthz endpoint" in sent[0].payload
+    assert f'"url": "/runs/{run.id}"' in sent[0].payload
 
 
 def test_a_silenced_device_hears_nothing(
@@ -405,7 +407,7 @@ def test_the_token_expires_inside_apples_window() -> None:
 
     from workbench.notifications import vapid_claims
 
-    expiry = vapid_claims()["exp"]
+    expiry = vapid_claims().exp
 
     assert isinstance(expiry, int)
     lifetime = expiry - int(time.time())
@@ -418,7 +420,7 @@ def test_the_token_expires_inside_apples_window() -> None:
 def test_the_token_says_who_is_sending() -> None:
     from workbench.notifications import vapid_claims
 
-    assert str(vapid_claims()["sub"]).startswith("mailto:")
+    assert vapid_claims().sub.startswith("mailto:")
 
 
 def test_a_test_push_reports_whether_it_worked(
@@ -474,7 +476,7 @@ def test_a_device_signs_with_the_site_it_came_from(db: Session, user: User) -> N
     device.site_url = "https://homebox-core.ts.net"
     db.commit()
 
-    assert vapid_claims(device.site_url)["sub"] == "https://homebox-core.ts.net"
+    assert vapid_claims(device.site_url).sub == "https://homebox-core.ts.net"
 
 
 def test_a_failed_push_records_what_it_claimed(
