@@ -102,6 +102,7 @@ select = [
     "PTH",     # prefer pathlib over os.path
     "RUF",     # ruff's own checks
     "ANN",     # every function annotated, never with Any
+    "PLW0603", # no global statement (nonlocal is checked in CI: ruff has no rule for it)
 ]
 
 [tool.ruff.lint.isort]

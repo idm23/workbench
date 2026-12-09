@@ -894,6 +894,17 @@ def skip_first_run_setup(path: Path, workspace: Path) -> None:
     staged.replace(path)
 
 
+@dataclass
+class _Conversation:
+    """What a run's turns have shown so far, shared by every turn of it."""
+
+    #: What actually answered, which is what gets recorded: `request.model`
+    #: is only ever a preference.
+    model: str | None = None
+    #: The SDK's final message for the latest turn, or None while one is under way.
+    last_result: ResultMessage | None = None
+
+
 class ClaudeBackend:
     """Drives Claude through `claude_agent_sdk`.
 
@@ -951,23 +962,18 @@ class ClaudeBackend:
                 f"There is no Claude login named {request.login!r} on this machine."
             )
             return
-        model: str | None = None
-        last_result: ResultMessage | None = None
+        seen = _Conversation()
 
         async def turn(client: ClaudeSDKClient) -> AsyncIterator[AgentEvent]:
-            nonlocal model, last_result
             async for message in client.receive_response():
                 if isinstance(message, AssistantMessage) and message.model:
-                    # What actually answered, which is what gets recorded —
-                    # `request.model` is only ever a preference.
-                    model = message.model
+                    seen.model = message.model
                 if isinstance(message, ResultMessage):
-                    last_result = message
+                    seen.last_result = message
                 for event in translate(message):
                     yield event
 
         async def drive(options: ClaudeAgentOptions) -> AsyncIterator[AgentEvent]:
-            nonlocal last_result
             async with ClaudeSDKClient(options=options) as client:
                 await client.query(prompt_for(request))
                 async for event in turn(client):
@@ -979,12 +985,12 @@ class ClaudeBackend:
                 # since nothing above expects an error partway through a
                 # conversation to be followed by more of it.
                 if request.inputs is not None:
-                    while last_result is not None and not last_result.is_error:
+                    while seen.last_result is not None and not seen.last_result.is_error:
                         try:
                             text = await anext(request.inputs)
                         except StopAsyncIteration:
                             break
-                        last_result = None
+                        seen.last_result = None
                         await client.query(text)
                         async for event in turn(client):
                             yield event
@@ -1013,7 +1019,7 @@ class ClaudeBackend:
                 # fresh session, forgetting the old conversation but working
                 # again, is what a person would do by hand anyway.
                 logger.warning("Resume token %r is stale, starting fresh.", options.resume)
-                last_result = None
+                seen.last_result = None
                 try:
                     async for event in drive(replace(options, resume=None)):
                         yield event
@@ -1023,7 +1029,7 @@ class ClaudeBackend:
                     return
                 except ClaudeSDKError as retry_exc:
                     logger.exception("Claude run failed even after starting fresh.")
-                    yield AgentFailed(f"The agent failed: {retry_exc}", model=model)
+                    yield AgentFailed(f"The agent failed: {retry_exc}", model=seen.model)
                     return
             else:
                 # Everything else the SDK raises — a dropped connection, a
@@ -1031,9 +1037,10 @@ class ClaudeBackend:
                 # have committed work before this, so it is a failure rather
                 # than unavailability.
                 logger.exception("Claude run failed.")
-                yield AgentFailed(f"The agent failed: {exc}", model=model)
+                yield AgentFailed(f"The agent failed: {exc}", model=seen.model)
                 return
 
+        model, last_result = seen.model, seen.last_result
         if last_result is None:
             # The stream ended without the SDK's final message for its last
             # turn. Whatever the agent did is still in the worktree, so this

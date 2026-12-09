@@ -33,18 +33,6 @@ from workbench.runs import lifecycle
 from workbench.runs.executors import Started, StartRefused
 from workbench.runs.store import create_run, finish_run, mark_running
 
-#: Module state rather than a second fixture: only a couple of tests need to
-#: set up a `Run` directly (there is no HTTP route to create one), and a
-#: second fixture just for them would be more machinery than the need
-#: warrants. Set for the life of one `client` fixture at a time.
-_engine: Engine | None = None
-
-
-def _db() -> Session:
-    """A session against the same engine the app under test is reading."""
-    assert _engine is not None, "the client fixture must be active"
-    return Session(_engine)
-
 
 def _task(db: Session, task_id: int) -> Task:
     task = db.get(Task, task_id)
@@ -59,27 +47,19 @@ def _run(db: Session, run_id: int) -> Run:
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """The app, wired to a temporary database.
+def engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
+    """A temporary database holding one project, for the app and for tests that set up a run.
 
     `data/` is pointed at tmp too: the API reports whether a project is cloned,
     and that answer comes from the filesystem, so a stray clone in the real
-    data directory would otherwise leak into these results.
+    data directory would otherwise leak into these results. A test takes this
+    fixture as well as `client` only to create a `Run` directly, which no HTTP
+    route does.
     """
-    global _engine
-
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
 
-    def override() -> Iterator[Session]:
-        session = Session(engine)
-        try:
-            yield session
-        finally:
-            session.close()
-
-    app.dependency_overrides[get_db] = override
     with Session(engine) as setup:
         setup.add(
             Project(
@@ -91,13 +71,25 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         )
         setup.commit()
 
-    _engine = engine
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def client(engine: Engine) -> Iterator[TestClient]:
+    """The app, wired to the temporary database."""
+
+    def override() -> Iterator[Session]:
+        session = Session(engine)
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override
     with TestClient(app) as client:
         yield client
-
-    _engine = None
     app.dependency_overrides.clear()
-    engine.dispose()
 
 
 def test_projects_are_listed(client: TestClient) -> None:
@@ -235,7 +227,7 @@ def test_a_subtask_is_created_under_its_parent(client: TestClient) -> None:
     assert body["parent_id"] == parent["id"]
 
 
-def test_a_ready_subtask_sets_entry_phase_to_execute(client: TestClient) -> None:
+def test_a_ready_subtask_sets_entry_phase_to_execute(client: TestClient, engine: Engine) -> None:
     parent = client.post("/api/projects/1/tasks", json={"title": "parent"}).json()
 
     client.post(
@@ -243,33 +235,35 @@ def test_a_ready_subtask_sets_entry_phase_to_execute(client: TestClient) -> None
         json={"title": "child", "ready_to_execute": True},
     )
 
-    with _db() as db:
+    with Session(engine) as db:
         child = db.query(Task).filter_by(title="child").one()
         assert child.entry_phase is RunPhase.EXECUTE
 
 
-def test_a_subtask_defaults_its_origin_to_staging(client: TestClient) -> None:
+def test_a_subtask_defaults_its_origin_to_staging(client: TestClient, engine: Engine) -> None:
     """Not the parent's own branch — see `create_subtask`'s docstring: the
     usual reason to spin off a subtask is independent work that should land
     in staging on its own, not a continuation of the parent's branch."""
     parent = client.post("/api/projects/1/tasks", json={"title": "parent"}).json()
-    with _db() as db:
+    with Session(engine) as db:
         _task(db, parent["id"]).branch = "workbench/task-1-parent"
         db.commit()
 
     client.post(f"/api/tasks/{parent['id']}/subtasks", json={"title": "child"})
 
-    with _db() as db:
+    with Session(engine) as db:
         child = db.query(Task).filter_by(title="child").one()
         assert child.origin_ref == "staging"
 
 
-def test_a_subtask_under_an_unbranched_parent_still_defaults_to_staging(client: TestClient) -> None:
+def test_a_subtask_under_an_unbranched_parent_still_defaults_to_staging(
+    client: TestClient, engine: Engine
+) -> None:
     parent = client.post("/api/projects/1/tasks", json={"title": "parent"}).json()
 
     client.post(f"/api/tasks/{parent['id']}/subtasks", json={"title": "child"})
 
-    with _db() as db:
+    with Session(engine) as db:
         child = db.query(Task).filter_by(title="child").one()
         assert child.origin_ref == "staging"
 
@@ -391,10 +385,12 @@ def test_a_fresh_task_has_no_latest_run(client: TestClient) -> None:
     assert task["latest_run"] is None
 
 
-def test_the_tree_shows_a_tasks_latest_run(client: TestClient, executor: _FakeExecutor) -> None:
+def test_the_tree_shows_a_tasks_latest_run(
+    client: TestClient, engine: Engine, executor: _FakeExecutor
+) -> None:
     task = client.post("/api/projects/1/tasks", json={"title": "x"}).json()
     started = client.post(f"/api/tasks/{task['id']}/runs", json={"phase": "plan"}).json()
-    with _db() as db:
+    with Session(engine) as db:
         finish_run(db, _run(db, started["id"]), RunStatus.SUCCEEDED, summary="done")
 
     roots = client.get("/api/projects/1/tasks").json()
@@ -408,22 +404,22 @@ def test_the_tree_shows_a_tasks_latest_run(client: TestClient, executor: _FakeEx
 # --- Outcomes: what the agent itself reports, live -------------------------
 
 
-def _running_execute_run(client: TestClient, task_id: int) -> int:
+def _running_execute_run(engine: Engine, task_id: int) -> int:
     """A run this test can report an outcome against.
 
     Set up directly rather than over HTTP: starting a real run needs an
     executor, which is out of scope here — these tests are about the
     outcome endpoint's own validation, not the run lifecycle.
     """
-    with _db() as db:
+    with Session(engine) as db:
         run = create_run(db, _task(db, task_id), RunPhase.EXECUTE, backend="fake")
         mark_running(db, run)
         return run.id
 
 
-def test_an_outcome_is_recorded_on_the_run(client: TestClient) -> None:
+def test_an_outcome_is_recorded_on_the_run(client: TestClient, engine: Engine) -> None:
     task = client.post("/api/projects/1/tasks", json={"title": "x"}).json()
-    run_id = _running_execute_run(client, task["id"])
+    run_id = _running_execute_run(engine, task["id"])
 
     response = client.post(
         f"/api/runs/{run_id}/outcome",
@@ -431,24 +427,24 @@ def test_an_outcome_is_recorded_on_the_run(client: TestClient) -> None:
     )
 
     assert response.status_code == 204
-    with _db() as db:
+    with Session(engine) as db:
         run = _run(db, run_id)
         assert run.agent_outcome is RunOutcome.NEEDS_REPLANNING
         assert run.outcome_detail == "stuck"
 
 
-def test_an_invalid_outcome_value_is_rejected(client: TestClient) -> None:
+def test_an_invalid_outcome_value_is_rejected(client: TestClient, engine: Engine) -> None:
     task = client.post("/api/projects/1/tasks", json={"title": "x"}).json()
-    run_id = _running_execute_run(client, task["id"])
+    run_id = _running_execute_run(engine, task["id"])
 
     response = client.post(f"/api/runs/{run_id}/outcome", json={"outcome": "nonsense"})
 
     assert response.status_code == 422
 
 
-def test_an_outcome_for_a_non_running_run_is_rejected(client: TestClient) -> None:
+def test_an_outcome_for_a_non_running_run_is_rejected(client: TestClient, engine: Engine) -> None:
     task = client.post("/api/projects/1/tasks", json={"title": "x"}).json()
-    with _db() as db:
+    with Session(engine) as db:
         run = create_run(db, _task(db, task["id"]), RunPhase.EXECUTE, backend="fake")
         run_id = run.id
 
@@ -458,9 +454,9 @@ def test_an_outcome_for_a_non_running_run_is_rejected(client: TestClient) -> Non
     assert "not running" in response.json()["detail"]
 
 
-def test_an_outcome_for_a_plan_run_is_rejected(client: TestClient) -> None:
+def test_an_outcome_for_a_plan_run_is_rejected(client: TestClient, engine: Engine) -> None:
     task = client.post("/api/projects/1/tasks", json={"title": "x"}).json()
-    with _db() as db:
+    with Session(engine) as db:
         run = create_run(db, _task(db, task["id"]), RunPhase.PLAN, backend="fake")
         mark_running(db, run)
         run_id = run.id
