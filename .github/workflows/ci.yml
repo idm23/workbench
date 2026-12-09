@@ -43,6 +43,14 @@ jobs:
       - name: Formatting
         run: uv run ruff format --check .
 
+      # global and nonlocal are forbidden in every repo (ruff has no rule for nonlocal).
+      - name: No global or nonlocal
+        run: |
+          if git grep -nE '(^|")[[:space:]]*(global|nonlocal)[[:space:]]+[A-Za-z_]' -- '*.py' '*.pyx' '*.pxd' '*.pyi' '*.ipynb'; then
+            echo "global and nonlocal are not allowed: return the value, or keep the state in an object"
+            exit 1
+          fi
+
       - name: Types
         run: uv run pyright
 
