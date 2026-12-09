@@ -29,6 +29,7 @@ It runs `systemctl is-active` on the one unit named here and nothing else.
 import json
 import logging
 import subprocess
+from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -40,6 +41,7 @@ from workbench.config import (
     is_gaming_node,
     steam_up_unit_name,
 )
+from workbench.jsontypes import JsonObject, JsonValue
 from workbench.logs import configure_console_logging
 
 logger = logging.getLogger(__name__)
@@ -79,7 +81,7 @@ def plan(verb: str) -> list[tuple[str, str]]:
     return steps
 
 
-def press(verb: str) -> dict[str, object]:
+def press(verb: str) -> JsonObject:
     """Carry out a verb. Every step is attempted; any failure is reported."""
     done: list[str] = []
     failed: list[str] = []
@@ -91,7 +93,7 @@ def press(verb: str) -> dict[str, object]:
         else:
             failed.append(problem)
             logger.warning("%s", problem)
-    return {"ok": not failed, "done": done, "failed": failed}
+    return {"ok": not failed, "done": [*done], "failed": [*failed]}
 
 
 def streaming() -> bool | None:
@@ -117,7 +119,7 @@ def streaming() -> bool | None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "workbench-node"
 
-    def _reply(self, status: HTTPStatus, body: dict[str, object]) -> None:
+    def _reply(self, status: HTTPStatus, body: Mapping[str, JsonValue]) -> None:
         payload = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")

@@ -5,7 +5,17 @@ state. They have to do it the same way, which is why the writes live in one
 module and their behaviour is pinned here rather than in any one caller.
 """
 
-from workbench.database.models import RunEvent, RunEventKind, RunOutcome, RunPhase, RunStatus
+from sqlalchemy.orm import Session
+
+from workbench.database.models import (
+    Run,
+    RunEvent,
+    RunEventKind,
+    RunOutcome,
+    RunPhase,
+    RunStatus,
+    Task,
+)
 from workbench.runs.store import (
     append_event,
     append_input,
@@ -20,7 +30,7 @@ from workbench.runs.store import (
 )
 
 
-def test_a_new_run_is_queued_with_nothing_started(db, task):
+def test_a_new_run_is_queued_with_nothing_started(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
 
     assert run.status is RunStatus.QUEUED
@@ -28,21 +38,21 @@ def test_a_new_run_is_queued_with_nothing_started(db, task):
     assert run.finished_at is None
 
 
-def test_sequence_numbers_start_at_one_and_increase(db, run):
+def test_sequence_numbers_start_at_one_and_increase(db: Session, run: Run) -> None:
     first = append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
     second = append_event(db, run.id, RunEventKind.TEXT, {"text": "b"})
 
     assert (first.seq, second.seq) == (1, 2)
 
 
-def test_sequences_are_independent_per_run(db, task, run):
+def test_sequences_are_independent_per_run(db: Session, task: Task, run: Run) -> None:
     other = create_run(db, task, RunPhase.PLAN, backend="fake")
     append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
 
     assert next_seq(db, other.id) == 1
 
 
-def test_the_numbering_survives_a_restart(db, run):
+def test_the_numbering_survives_a_restart(db: Session, run: Run) -> None:
     """Computed from the table, not from a counter the process was holding."""
     append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
     append_event(db, run.id, RunEventKind.TEXT, {"text": "b"})
@@ -50,14 +60,14 @@ def test_the_numbering_survives_a_restart(db, run):
     assert next_seq(db, run.id) == 3
 
 
-def test_an_event_is_committed_immediately(db, run):
+def test_an_event_is_committed_immediately(db: Session, run: Run) -> None:
     """An event still inside a transaction is invisible to the stream reading it."""
     append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
 
     assert not db.in_transaction() or db.get(RunEvent, 1) is not None
 
 
-def test_the_launch_is_recorded_before_anything_runs(db, run):
+def test_the_launch_is_recorded_before_anything_runs(db: Session, run: Run) -> None:
     """A run executing while nothing knows how to stop it is unreachable."""
     record_launch(db, run, executor="systemd-unit", handle="workbench-run@1.service")
 
@@ -66,7 +76,7 @@ def test_the_launch_is_recorded_before_anything_runs(db, run):
     assert run.status is RunStatus.QUEUED
 
 
-def test_starting_a_run_logs_the_transition(db, run):
+def test_starting_a_run_logs_the_transition(db: Session, run: Run) -> None:
     mark_running(db, run)
 
     events = db.query(RunEvent).filter_by(run_id=run.id).all()
@@ -74,7 +84,7 @@ def test_starting_a_run_logs_the_transition(db, run):
     assert events[0].payload == {"status": "running"}
 
 
-def test_finishing_records_the_outcome_and_the_time(db, run):
+def test_finishing_records_the_outcome_and_the_time(db: Session, run: Run) -> None:
     finish_run(db, run, RunStatus.SUCCEEDED, summary="Did it.")
 
     assert run.status is RunStatus.SUCCEEDED
@@ -82,7 +92,7 @@ def test_finishing_records_the_outcome_and_the_time(db, run):
     assert run.finished_at is not None
 
 
-def test_finishing_clears_the_handle(db, run):
+def test_finishing_clears_the_handle(db: Session, run: Run) -> None:
     """A stale handle invites stopping something that is no longer the run."""
     record_launch(db, run, executor="local-process", handle="4242")
     mark_running(db, run)
@@ -92,7 +102,7 @@ def test_finishing_clears_the_handle(db, run):
     assert run.executor == "local-process"
 
 
-def test_finishing_leaves_fields_it_was_not_given(db, run):
+def test_finishing_leaves_fields_it_was_not_given(db: Session, run: Run) -> None:
     finish_run(db, run, RunStatus.FAILED, error="boom")
 
     assert run.error == "boom"
@@ -100,7 +110,7 @@ def test_finishing_leaves_fields_it_was_not_given(db, run):
     assert run.plan is None
 
 
-def test_a_partial_failure_still_records_what_it_learned(db, run):
+def test_a_partial_failure_still_records_what_it_learned(db: Session, run: Run) -> None:
     """The resume token and the usage cannot be reconstructed afterwards."""
     finish_run(
         db,
@@ -117,7 +127,7 @@ def test_a_partial_failure_still_records_what_it_learned(db, run):
     assert run.num_turns == 9
 
 
-def test_awaiting_review_is_finished_but_not_terminal(db, task):
+def test_awaiting_review_is_finished_but_not_terminal(db: Session, task: Task) -> None:
     """The run stopped; the task did not. That distinction is the plan phase."""
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     finish_run(db, run, RunStatus.AWAITING_REVIEW, plan="Here is the plan.")
@@ -126,7 +136,7 @@ def test_awaiting_review_is_finished_but_not_terminal(db, task):
     assert run.status.is_terminal is False
 
 
-def test_reporting_an_outcome_is_visible_before_the_run_finishes(db, run):
+def test_reporting_an_outcome_is_visible_before_the_run_finishes(db: Session, run: Run) -> None:
     """The point of a live write: it survives even if the process never
     reaches `finish_run` at all — a crash, a killed unit."""
     report_outcome(db, run, RunOutcome.NEEDS_REPLANNING, "hit something unexpected")
@@ -137,19 +147,19 @@ def test_reporting_an_outcome_is_visible_before_the_run_finishes(db, run):
     assert run.finished_at is None
 
 
-def test_reporting_an_outcome_with_no_detail_leaves_it_unset(db, run):
+def test_reporting_an_outcome_with_no_detail_leaves_it_unset(db: Session, run: Run) -> None:
     report_outcome(db, run, RunOutcome.FINISHED)
 
     assert run.agent_outcome is RunOutcome.FINISHED
     assert run.outcome_detail is None
 
 
-def test_create_run_with_login(db, task):
+def test_create_run_with_login(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.EXECUTE, backend="fake", login="ian@example.com")
     assert run.login == "ian@example.com"
 
 
-def test_create_run_without_login(db, task):
+def test_create_run_without_login(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.EXECUTE, backend="fake")
     assert run.login is None
 
@@ -157,14 +167,14 @@ def test_create_run_without_login(db, task):
 # --- Typing into a run that is still going ----------------------------------
 
 
-def test_input_sequence_numbers_start_at_one_and_increase(db, run):
+def test_input_sequence_numbers_start_at_one_and_increase(db: Session, run: Run) -> None:
     first = append_input(db, run.id, "hello")
     second = append_input(db, run.id, "again")
 
     assert (first.seq, second.seq) == (1, 2)
 
 
-def test_input_and_event_sequences_are_independent(db, run):
+def test_input_and_event_sequences_are_independent(db: Session, run: Run) -> None:
     """Different tables, different readers — neither should skip numbers
     because the other one wrote something."""
     append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
@@ -174,7 +184,7 @@ def test_input_and_event_sequences_are_independent(db, run):
     assert next_input_seq(db, run.id) == 2
 
 
-def test_fetch_new_inputs_resumes_from_the_given_sequence(db, run):
+def test_fetch_new_inputs_resumes_from_the_given_sequence(db: Session, run: Run) -> None:
     append_input(db, run.id, "first")
     second = append_input(db, run.id, "second")
     third = append_input(db, run.id, "third")
@@ -185,7 +195,7 @@ def test_fetch_new_inputs_resumes_from_the_given_sequence(db, run):
     assert [row.seq for row in resumed] == [second.seq, third.seq]
 
 
-def test_fetch_new_inputs_is_empty_when_there_is_nothing_new(db, run):
+def test_fetch_new_inputs_is_empty_when_there_is_nothing_new(db: Session, run: Run) -> None:
     append_input(db, run.id, "already delivered")
 
     assert fetch_new_inputs(db, run.id, after_seq=1) == []

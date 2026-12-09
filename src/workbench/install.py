@@ -42,6 +42,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from workbench import tailnet
@@ -191,7 +193,7 @@ class InstallError(Exception):
 
 
 def run(
-    argv: list[str], *, privileged: bool = False, stream: bool = False
+    argv: Sequence[str], *, privileged: bool = False, stream: bool = False
 ) -> subprocess.CompletedProcess[str]:
     """Run a command, escalating with sudo only when asked and only if needed.
 
@@ -234,12 +236,12 @@ def owner_environment() -> dict[str, str]:
 
 
 def run_as_account(
-    argv: list[str],
+    argv: Sequence[str],
     account: pwd.struct_passwd,
     *,
     timeout: int | None = None,
     stream: bool = False,
-    extra_env: dict[str, str] | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a command as a given, named account — any account, not only the one
     that owns the checkout.
@@ -304,7 +306,7 @@ def restart_user_manager(account: pwd.struct_passwd) -> None:
 
 
 def service_run(
-    argv: list[str],
+    argv: Sequence[str],
     *,
     timeout: int | None = None,
     stream: bool = False,
@@ -323,7 +325,7 @@ def service_run(
     return run_as_account(argv, _service_passwd(), timeout=timeout, stream=stream)
 
 
-def service_run_or_fail(argv: list[str], what: str, *, stream: bool = False) -> None:
+def service_run_or_fail(argv: Sequence[str], what: str, *, stream: bool = False) -> None:
     """`service_run`, but for the installer, which does raise."""
     result = service_run(argv, stream=stream)
     if result.returncode != 0:
@@ -578,7 +580,7 @@ def record_render_backend(name: str, account: pwd.struct_passwd) -> None:
     info(f"rendering games via '{name}'")
 
 
-def record_capabilities(names: list[str], account: pwd.struct_passwd) -> None:
+def record_capabilities(names: Sequence[str], account: pwd.struct_passwd) -> None:
     """Write down what this node was installed to do. See `record_role`.
 
     The declared list, not the offered one: what this machine is *for* is a
@@ -780,7 +782,7 @@ def _is_database(name: str) -> bool:
     return name.endswith(".db") or ".db-" in name
 
 
-def _relocation_ignore(source: Path):
+def _relocation_ignore(source: Path) -> Callable[[str, list[str]], set[str]]:
     """What `copytree` skips, beyond the build products above.
 
     `data/worktrees` is disposable by design and its git metadata names the old
@@ -789,7 +791,7 @@ def _relocation_ignore(source: Path):
     in WAL mode cannot safely be copied as a file.
     """
 
-    def ignore(directory: str, names: list[str]) -> set[str]:
+    def ignore(directory: str, names: Sequence[str]) -> set[str]:
         skipped = {name for name in names if name in RELOCATION_SKIPS}
         if Path(directory).resolve() == (source / "data").resolve():
             skipped.add("worktrees")
@@ -1257,7 +1259,7 @@ def install_units() -> set[str]:
     return changed
 
 
-def converge_remote_control_unit(changed: set[str]) -> None:
+def converge_remote_control_unit(changed: AbstractSet[str]) -> None:
     """Restart the standing session, but only when its own unit changed.
 
     Unlike `workbench.service`, which the deployer restarts on every tick that
@@ -1398,7 +1400,7 @@ def install_node_rule() -> bool:
     return True
 
 
-def converge_node_control(changed: set[str]) -> None:
+def converge_node_control(changed: AbstractSet[str]) -> None:
     """Keep the control listener enabled and running, restarted on its own change.
 
     `enable --now` every time rather than only at install, because a node

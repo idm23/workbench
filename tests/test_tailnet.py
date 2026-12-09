@@ -9,6 +9,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -17,7 +18,7 @@ from workbench.config import ROLE_EXTERNAL, is_external, role_marker, ssh_hosts
 from workbench.doctor import CheckState
 
 
-def status(**overrides) -> tailnet.TailnetStatus:
+def status(**overrides: object) -> tailnet.TailnetStatus:
     fields = {
         "backend_state": "Running",
         "hostname": "homebox-core",
@@ -33,7 +34,7 @@ def status(**overrides) -> tailnet.TailnetStatus:
 # --- Reading a daemon ---------------------------------------------------------
 
 
-def test_status_reads_tags_expiry_and_peers():
+def test_status_reads_tags_expiry_and_peers() -> None:
     parsed = tailnet.parse_status(
         {
             "BackendState": "Running",
@@ -51,7 +52,7 @@ def test_status_reads_tags_expiry_and_peers():
     assert parsed.peers == {"homebox-node-1": True, "homebox-node-2": False}
 
 
-def test_a_tagged_device_has_no_expiry():
+def test_a_tagged_device_has_no_expiry() -> None:
     parsed = tailnet.parse_status(
         {"BackendState": "Running", "Self": {"HostName": "n", "Tags": ["tag:workbench"]}}
     )
@@ -60,8 +61,8 @@ def test_a_tagged_device_has_no_expiry():
     assert parsed.tags == ("tag:workbench",)
 
 
-def test_a_daemon_that_is_not_there_says_why(monkeypatch):
-    def missing(*_args, **_kwargs):
+def test_a_daemon_that_is_not_there_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*_args: object, **_kwargs: object) -> Never:
         raise FileNotFoundError
 
     monkeypatch.setattr(tailnet.subprocess, "run", missing)
@@ -72,7 +73,7 @@ def test_a_daemon_that_is_not_there_says_why(monkeypatch):
 # --- Joining ------------------------------------------------------------------
 
 
-def test_the_key_comes_from_the_flag_or_the_environment(monkeypatch):
+def test_the_key_comes_from_the_flag_or_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["x", "--tailscale-auth-key", "tskey-flag"])
     assert tailnet.auth_key() == "tskey-flag"
 
@@ -81,7 +82,7 @@ def test_the_key_comes_from_the_flag_or_the_environment(monkeypatch):
     assert tailnet.auth_key() == "tskey-env"
 
 
-def test_joining_is_tagged_and_turns_on_ssh(monkeypatch):
+def test_joining_is_tagged_and_turns_on_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["x", "--tailscale-tag=home"])
 
     argv = tailnet.up_command("tskey-abc")
@@ -89,7 +90,7 @@ def test_joining_is_tagged_and_turns_on_ssh(monkeypatch):
     assert argv == ["tailscale", "up", "--auth-key=tskey-abc", "--advertise-tags=tag:home", "--ssh"]
 
 
-def test_a_refused_key_is_never_echoed(monkeypatch):
+def test_a_refused_key_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["x"])
     monkeypatch.setattr(
         tailnet.subprocess,
@@ -103,7 +104,7 @@ def test_a_refused_key_is_never_echoed(monkeypatch):
     assert "tskey-secret" not in outcome.reason
 
 
-def test_an_install_never_reauthenticates_a_joined_machine(monkeypatch):
+def test_an_install_never_reauthenticates_a_joined_machine(monkeypatch: pytest.MonkeyPatch) -> None:
     """Re-authenticating over a session that rides the tailnet cuts it off."""
     monkeypatch.setattr(sys, "argv", ["x", "--tailscale-auth-key=tskey-abc"])
     monkeypatch.setattr(install.tailnet, "read_status", lambda *_a: status())
@@ -122,7 +123,7 @@ def test_an_install_never_reauthenticates_a_joined_machine(monkeypatch):
     assert ran == [["tailscale", "set", "--ssh"]]
 
 
-def test_an_install_with_a_key_joins_a_machine_that_is_off(monkeypatch):
+def test_an_install_with_a_key_joins_a_machine_that_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["x", "--tailscale-auth-key=tskey-abc"])
     monkeypatch.setattr(install.shutil, "which", lambda _name: "/usr/bin/tailscale")
     monkeypatch.setattr(
@@ -141,7 +142,9 @@ def test_an_install_with_a_key_joins_a_machine_that_is_off(monkeypatch):
     assert spent == ["tskey-abc"]
 
 
-def test_an_install_without_a_key_leaves_joining_to_a_person(monkeypatch):
+def test_an_install_without_a_key_leaves_joining_to_a_person(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(sys, "argv", ["x"])
     monkeypatch.delenv(tailnet.AUTH_KEY_SETTING, raising=False)
     monkeypatch.setattr(install.shutil, "which", lambda _name: "/usr/bin/tailscale")
@@ -158,7 +161,7 @@ def test_an_install_without_a_key_leaves_joining_to_a_person(monkeypatch):
 # --- The doctor ---------------------------------------------------------------
 
 
-def test_a_key_that_never_expires_is_fine(monkeypatch):
+def test_a_key_that_never_expires_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor.tailnet, "read_status", lambda *_a: status(tags=("tag:workbench",)))
 
     check = doctor.check_tailnet()
@@ -167,7 +170,9 @@ def test_a_key_that_never_expires_is_fine(monkeypatch):
     assert "never expires" in check.detail
 
 
-def test_a_key_about_to_expire_says_how_to_stop_it_happening(monkeypatch):
+def test_a_key_about_to_expire_says_how_to_stop_it_happening(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     soon = datetime.now(UTC) + timedelta(days=5)
     monkeypatch.setattr(doctor.tailnet, "read_status", lambda *_a: status(key_expiry=soon))
 
@@ -177,7 +182,7 @@ def test_a_key_about_to_expire_says_how_to_stop_it_happening(monkeypatch):
     assert "Disable key expiry" in check.detail
 
 
-def test_an_expired_key_fails_with_the_login(monkeypatch):
+def test_an_expired_key_fails_with_the_login(monkeypatch: pytest.MonkeyPatch) -> None:
     gone = datetime.now(UTC) - timedelta(days=1)
     monkeypatch.setattr(doctor.tailnet, "read_status", lambda *_a: status(key_expiry=gone))
 
@@ -187,7 +192,7 @@ def test_an_expired_key_fails_with_the_login(monkeypatch):
     assert check.fix and "tailscale" in check.fix
 
 
-def test_no_tailscale_on_a_head_is_unknown_not_a_failure(monkeypatch):
+def test_no_tailscale_on_a_head_is_unknown_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fresh-install container has none, and must not go red for it."""
     monkeypatch.setattr(doctor.tailnet, "read_status", lambda *_a: "tailscale is not installed.")
     monkeypatch.setattr(doctor.shutil, "which", lambda _name: None)
@@ -198,7 +203,7 @@ def test_no_tailscale_on_a_head_is_unknown_not_a_failure(monkeypatch):
 # --- The external role --------------------------------------------------------
 
 
-def test_an_external_machine_is_asked_only_how_it_gets_home():
+def test_an_external_machine_is_asked_only_how_it_gets_home() -> None:
     role_marker().parent.mkdir(parents=True, exist_ok=True)
     role_marker().write_text(f"{ROLE_EXTERNAL}\n")
 
@@ -206,14 +211,14 @@ def test_an_external_machine_is_asked_only_how_it_gets_home():
     assert doctor.checks_for_this_machine() == doctor.EXTERNAL_CHECKS
 
 
-def test_the_external_install_refuses_root(monkeypatch):
+def test_the_external_install_refuses_root(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install_external.os, "geteuid", lambda: 0)
 
     with pytest.raises(install.InstallError, match="not as root"):
         install_external.check_not_root()
 
 
-def test_recording_hosts_is_read_back(monkeypatch):
+def test_recording_hosts_is_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("WORKBENCH_SSH_HOSTS", raising=False)
 
     install_external.record(["homebox-*", "other"])
@@ -221,7 +226,7 @@ def test_recording_hosts_is_read_back(monkeypatch):
     assert ssh_hosts() == ["homebox-*", "other"]
 
 
-def test_the_ssh_block_goes_first_and_replaces_itself():
+def test_the_ssh_block_goes_first_and_replaces_itself() -> None:
     mine = "Host github.com\n  AddKeysToAgent yes\n"
     block = install_external.ssh_block(["homebox-*"])
 
@@ -235,7 +240,9 @@ def test_the_ssh_block_goes_first_and_replaces_itself():
     assert twice.endswith(mine)
 
 
-def test_the_route_check_names_what_it_reaches(monkeypatch, tmp_path):
+def test_the_route_check_names_what_it_reaches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setenv("WORKBENCH_SSH_HOSTS", "homebox-*")
     config = tmp_path / "config"
     config.write_text(install_external.ssh_block(["homebox-*"]))

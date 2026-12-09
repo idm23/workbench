@@ -26,11 +26,12 @@ import json
 import logging
 import subprocess
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 import httpx
 
@@ -51,6 +52,7 @@ from workbench.agents.tools import (
     PlanSubmitted,
     ToolContext,
     ToolResult,
+    ToolSchema,
     clip,
     dispatch,
     nothing_happened,
@@ -67,6 +69,7 @@ from workbench.config import (
     sessions_dir,
 )
 from workbench.database.models import RunEventKind, RunPhase
+from workbench.jsontypes import JsonObject, json_object, json_str
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +124,50 @@ _PLAN_NUDGE = (
 BUDGET_NOTICE_FRACTION = 0.5
 
 
-def _tell(messages: list[dict[str, Any]], note: str) -> None:
+class FunctionCall(TypedDict):
+    """Which tool a call names, and its arguments as the JSON text the model wrote."""
+
+    name: str
+    arguments: str
+
+
+class ToolCall(TypedDict):
+    """One tool call in an assistant message."""
+
+    id: str
+    type: str
+    function: FunctionCall
+
+
+class ChatMessage(TypedDict):
+    """One message of a chat-completions conversation, as sent and as stored.
+
+    `reasoning` and `tool_calls` only on the assistant's replies, `tool_call_id`
+    only on tool results.
+    """
+
+    role: str
+    content: str
+    reasoning: NotRequired[str]
+    tool_calls: NotRequired[list[ToolCall]]
+    tool_call_id: NotRequired[str]
+
+
+class StreamOptions(TypedDict):
+    include_usage: bool
+
+
+class ChatRequest(TypedDict):
+    """The body of one `/chat/completions` request."""
+
+    model: str
+    messages: list[ChatMessage]
+    tools: list[ToolSchema]
+    stream: bool
+    stream_options: StreamOptions
+
+
+def _tell(messages: list[ChatMessage], note: str) -> None:
     """Put a note from the loop in front of the model without ending its chain.
 
     Appended to the latest tool result when there is one, rather than sent as
@@ -131,9 +177,9 @@ def _tell(messages: list[dict[str, Any]], note: str) -> None:
     delivered as a user turn mid-run would silently wipe everything the model
     had thought so far, in exchange for telling it the time.
     """
-    last = messages[-1] if messages else {}
-    if last.get("role") == "tool":
-        last["content"] = f"{last.get('content') or ''}\n\n[Workbench] {note}"
+    if messages and messages[-1]["role"] == "tool":
+        last = messages[-1]
+        last["content"] = f"{last['content']}\n\n[Workbench] {note}"
     else:
         messages.append({"role": "user", "content": note})
 
@@ -160,7 +206,7 @@ _AFTER_A_LONG_ATTEMPT = (
 )
 
 
-def _estimated_tokens(messages: list[dict[str, Any]]) -> int:
+def _estimated_tokens(messages: Sequence[ChatMessage]) -> int:
     """A rough size for a stored conversation: about four characters a token.
 
     Rough on purpose. The question is only whether a transcript leaves room to
@@ -168,8 +214,8 @@ def _estimated_tokens(messages: list[dict[str, Any]]) -> int:
     """
     chars = 0
     for message in messages:
-        chars += len(message.get("content") or "") + len(message.get("reasoning") or "")
-        chars += sum(len(json.dumps(call)) for call in message.get("tool_calls") or [])
+        chars += len(message["content"] or "") + len(message.get("reasoning", ""))
+        chars += sum(len(json.dumps(call)) for call in message.get("tool_calls", []))
     return chars // 4
 
 
@@ -267,7 +313,7 @@ PROBE_TIMEOUT_SECONDS = 5.0
 _TOOL_CALL_TAGS = ("<tool_call>", "</tool_call>", "```json", "```")
 
 
-def _tool_calls_from_text(text: str, allowed: set[str]) -> list[dict[str, Any]]:
+def _tool_calls_from_text(text: str, allowed: AbstractSet[str]) -> list[ToolCall]:
     """Tool calls a model wrote out as text instead of calling.
 
     Small models do this constantly, and the first real run against one did it
@@ -289,7 +335,7 @@ def _tool_calls_from_text(text: str, allowed: set[str]) -> list[dict[str, Any]]:
         stripped = stripped.replace(tag, " ")
 
     decoder = json.JSONDecoder()
-    found: list[dict[str, Any]] = []
+    found: list[ToolCall] = []
     index = 0
     while (start := stripped.find("{", index)) != -1:
         try:
@@ -436,13 +482,13 @@ class _Assistant:
 
     text: str = ""
     reasoning: str = ""
-    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[ToolCall] = field(default_factory=list)
     model: str | None = None
     #: How many tokens the server says it actually read, when it says. What
     #: `_Window` compares against what was sent.
     prompt_tokens: int | None = None
 
-    def as_message(self) -> dict[str, Any]:
+    def as_message(self) -> ChatMessage:
         """The reply as it goes back into the conversation — reasoning included.
 
         Leaving the reasoning out was the quieter of the two things that made
@@ -462,7 +508,7 @@ class _Assistant:
         keep it within a tool-call chain — which is exactly gpt-oss's own rule,
         and why the same probe placed *before* a user message recalled nothing.
         """
-        message: dict[str, Any] = {"role": "assistant", "content": self.text}
+        message: ChatMessage = {"role": "assistant", "content": self.text}
         if self.reasoning:
             message["reasoning"] = self.reasoning
         if self.tool_calls:
@@ -470,7 +516,7 @@ class _Assistant:
         return message
 
 
-def _merge_tool_call_delta(calls: list[dict[str, Any]], delta: dict[str, Any]) -> None:
+def _merge_tool_call_delta(calls: list[ToolCall], delta: JsonObject) -> None:
     """Fold one streamed tool-call fragment into what has arrived so far.
 
     Streaming splits a single call across many chunks — the name in one, the
@@ -478,34 +524,37 @@ def _merge_tool_call_delta(calls: list[dict[str, Any]], delta: dict[str, Any]) -
     index rather than by arrival order is the whole of it, and getting it
     wrong produces a call whose arguments are the concatenation of two.
     """
-    index = int(delta.get("index") or 0)
+    raw_index = delta.get("index")
+    index = raw_index if isinstance(raw_index, int) else 0
     while len(calls) <= index:
         calls.append({"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
     call = calls[index]
-    if delta.get("id"):
-        call["id"] = delta["id"]
-    fragment = delta.get("function") or {}
-    if fragment.get("name"):
-        call["function"]["name"] = fragment["name"]
-    if fragment.get("arguments"):
-        call["function"]["arguments"] += fragment["arguments"]
+    if call_id := json_str(delta.get("id")):
+        call["id"] = call_id
+    fragment = json_object(delta.get("function"))
+    if name := json_str(fragment.get("name")):
+        call["function"]["name"] = name
+    call["function"]["arguments"] += json_str(fragment.get("arguments"))
 
 
-def _apply_delta(delta: dict[str, Any], reply: _Assistant) -> tuple[str, str]:
+def _apply_delta(delta: JsonObject, reply: _Assistant) -> tuple[str, str]:
     """Add one delta to the reply, returning the new (text, reasoning) fragments.
 
     Three spellings of the same field, because there is no standard: Ollama
     sends `thinking`, vLLM and friends send `reasoning_content`, some send
     `reasoning`. Accepting all three is cheaper than a per-server branch.
     """
-    text = delta.get("content") or ""
+    text = json_str(delta.get("content"))
     reasoning = (
-        delta.get("reasoning_content") or delta.get("reasoning") or delta.get("thinking") or ""
+        json_str(delta.get("reasoning_content"))
+        or json_str(delta.get("reasoning"))
+        or json_str(delta.get("thinking"))
     )
     reply.text += text
     reply.reasoning += reasoning
-    for fragment in delta.get("tool_calls") or []:
-        _merge_tool_call_delta(reply.tool_calls, fragment)
+    fragments = delta.get("tool_calls")
+    for fragment in fragments if isinstance(fragments, list) else []:
+        _merge_tool_call_delta(reply.tool_calls, json_object(fragment))
     return text, reasoning
 
 
@@ -552,12 +601,11 @@ _CHARS_PER_TOKEN_CEILING = 8
 _TRUNCATION_MARGIN_TOKENS = 256
 
 
-def _chars(message: dict[str, Any]) -> int:
-    calls = message.get("tool_calls") or []
+def _chars(message: ChatMessage) -> int:
     return (
-        len(message.get("content") or "")
-        + len(message.get("reasoning") or "")
-        + sum(len(json.dumps(call.get("function") or {})) for call in calls)
+        len(message["content"] or "")
+        + len(message.get("reasoning", ""))
+        + sum(len(json.dumps(call["function"])) for call in message.get("tool_calls", []))
     )
 
 
@@ -585,7 +633,7 @@ class _Window:
     sent: int = 0
     reported: bool = False
 
-    def check(self, messages: list[dict[str, Any]], reply: _Assistant) -> str | None:
+    def check(self, messages: Sequence[ChatMessage], reply: _Assistant) -> str | None:
         added = messages[self.sent :]
         previous, self.last_tokens = self.last_tokens, reply.prompt_tokens
         if (
@@ -608,7 +656,7 @@ class _Window:
 
 
 async def _turn(
-    client: httpx.AsyncClient, payload: dict[str, Any]
+    client: httpx.AsyncClient, payload: ChatRequest
 ) -> AsyncIterator[AgentEvent | _Assistant]:
     """One request to the model: events as they arrive, then the assembled reply.
 
@@ -665,11 +713,9 @@ async def _turn(
     yield reply
 
 
-def _tool_arguments(call: dict[str, Any]) -> dict[str, Any] | str:
+def _tool_arguments(call: ToolCall) -> JsonObject | str:
     """A call's arguments, or the raw text when they will not parse."""
-    raw = (call.get("function") or {}).get("arguments") or "{}"
-    if isinstance(raw, dict):
-        return raw
+    raw = call["function"]["arguments"] or "{}"
     try:
         parsed = json.loads(raw or "{}")
     except json.JSONDecodeError:
@@ -681,7 +727,7 @@ def _session_path(token: str) -> Path:
     return sessions_dir() / f"{token}.json"
 
 
-def _load_transcript(token: str | None) -> list[dict[str, Any]] | None:
+def _load_transcript(token: str | None) -> list[ChatMessage] | None:
     """An earlier run's messages, or None if there are none to be had.
 
     A token pointing at a file that is gone reads as "start fresh" rather than
@@ -700,7 +746,7 @@ def _load_transcript(token: str | None) -> list[dict[str, Any]] | None:
     return loaded if isinstance(loaded, list) else None
 
 
-def _save_transcript(token: str, messages: list[dict[str, Any]]) -> None:
+def _save_transcript(token: str, messages: Sequence[ChatMessage]) -> None:
     """Write the conversation so far. Called every turn, not just at the end:
     a run killed by a deploy should still be continuable."""
     path = _session_path(token)
@@ -831,7 +877,7 @@ class LocalBackend:
             head_at_start=_head_of(request.worktree),
         )
 
-        messages = _load_transcript(request.resume_token)
+        messages: list[ChatMessage] | None = _load_transcript(request.resume_token)
         begin = _BEGIN
         restarted = False
         if messages is not None and (size := _estimated_tokens(messages)) > _resume_budget():
@@ -898,7 +944,7 @@ class LocalBackend:
                         RunEventKind.NOTICE,
                         {"text": "Last planning turn: offering only submit_plan."},
                     )
-                payload = {
+                payload: ChatRequest = {
                     "model": model,
                     "messages": messages,
                     "tools": offered,
@@ -1103,7 +1149,7 @@ class LocalBackend:
                 # result that never happened.
                 batch_failed = False
                 for call in reply.tool_calls:
-                    name = str((call.get("function") or {}).get("name") or "")
+                    name = call["function"]["name"]
                     call_id_early = call.get("id") or f"call_{turns}"
                     if batch_failed:
                         skipped = (

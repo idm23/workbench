@@ -8,6 +8,8 @@ live conversation is not restarted by an unrelated deploy.
 
 import json
 import os
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,7 @@ WORK = "ian@pivotrobotics.com"
 
 
 @pytest.fixture(autouse=True)
-def restored_environment():
+def restored_environment() -> Iterator[None]:
     """The wrapper replaces `os.environ` wholesale, as its child will see it,
     which monkeypatch cannot undo."""
     saved = dict(os.environ)
@@ -31,35 +33,35 @@ def restored_environment():
     os.environ.update(saved)
 
 
-def a_project(**fields) -> Project:
+def a_project(**fields: object) -> Project:
     return Project(owner="idm23", repo="workbench", github_url="u", **fields)
 
 
 # --- whose login ----------------------------------------------------------
 
 
-def test_an_unrestricted_project_uses_the_default_login():
+def test_an_unrestricted_project_uses_the_default_login() -> None:
     assert project_claude_login(a_project()) == ClaudeLogin(None)
 
 
-def test_a_project_restricted_to_a_work_login_uses_it():
+def test_a_project_restricted_to_a_work_login_uses_it() -> None:
     """Pivot today: the only way it names the work account."""
     pivot = a_project(allowed_agents=[f"claude:{WORK}"])
 
     assert project_claude_login(pivot) == ClaudeLogin(WORK)
 
 
-def test_a_project_whose_backend_names_a_login_uses_it():
+def test_a_project_whose_backend_names_a_login_uses_it() -> None:
     assert project_claude_login(a_project(agent_backend=f"claude:{WORK}")) == ClaudeLogin(WORK)
 
 
-def test_a_backend_that_is_not_claude_still_leaves_the_default_login():
+def test_a_backend_that_is_not_claude_still_leaves_the_default_login() -> None:
     """The workbench project runs on `claude` and executes with `local`; its
     session is still Claude, as the default login."""
     assert project_claude_login(a_project(agent_backend="local")) == ClaudeLogin(None)
 
 
-def test_a_project_that_may_not_use_claude_gets_no_session():
+def test_a_project_that_may_not_use_claude_gets_no_session() -> None:
     assert project_claude_login(a_project(allowed_agents=["local"])) is None
 
 
@@ -67,7 +69,7 @@ def test_a_project_that_may_not_use_claude_gets_no_session():
 
 
 @pytest.fixture
-def cloned(monkeypatch, tmp_path):
+def cloned(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     clone = tmp_path / "repos" / "idm23-workbench"
     clone.mkdir(parents=True)
     monkeypatch.setattr(project_sessions, "local_checkout", lambda owner, repo: clone)
@@ -75,13 +77,15 @@ def cloned(monkeypatch, tmp_path):
     return clone
 
 
-def test_a_default_login_spec_has_no_config_dir(cloned):
+def test_a_default_login_spec_has_no_config_dir(cloned: Path) -> None:
     assert spec_for(a_project()) == SessionSpec(
         name="workbench on homebox-core", cwd=str(cloned), config_dir=None
     )
 
 
-def test_a_work_login_spec_points_at_its_directory(cloned, monkeypatch, tmp_path):
+def test_a_work_login_spec_points_at_its_directory(
+    cloned: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     login = tmp_path / ".claude-logins" / WORK
     monkeypatch.setattr(project_sessions, "claude_login_dir", lambda name: login)
 
@@ -91,20 +95,22 @@ def test_a_work_login_spec_points_at_its_directory(cloned, monkeypatch, tmp_path
     assert spec.config_dir == str(login)
 
 
-def test_a_login_never_created_here_gets_no_session(cloned, monkeypatch):
+def test_a_login_never_created_here_gets_no_session(
+    cloned: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """It would only sit at the sign-in screen."""
     monkeypatch.setattr(project_sessions, "claude_login_dir", lambda name: None)
 
     assert spec_for(a_project(allowed_agents=[f"claude:{WORK}"])) is None
 
 
-def test_a_project_not_cloned_here_gets_no_session(monkeypatch):
+def test_a_project_not_cloned_here_gets_no_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(project_sessions, "local_checkout", lambda owner, repo: None)
 
     assert spec_for(a_project()) is None
 
 
-def test_writing_specs_drops_a_removed_projects_and_round_trips():
+def test_writing_specs_drops_a_removed_projects_and_round_trips() -> None:
     one = SessionSpec(name="a", cwd="/a", config_dir=None)
     two = SessionSpec(name="b", cwd="/b", config_dir="/logins/w")
     write_specs({1: one, 2: two})
@@ -115,7 +121,7 @@ def test_writing_specs_drops_a_removed_projects_and_round_trips():
     assert read_spec(2) == two
 
 
-def test_a_fingerprint_moves_with_the_login_and_nothing_else():
+def test_a_fingerprint_moves_with_the_login_and_nothing_else() -> None:
     spec = SessionSpec(name="a", cwd="/a", config_dir=None)
 
     assert spec.fingerprint() == SessionSpec(name="a", cwd="/a", config_dir=None).fingerprint()
@@ -125,7 +131,9 @@ def test_a_fingerprint_moves_with_the_login_and_nothing_else():
 # --- the session itself ---------------------------------------------------
 
 
-def test_a_project_session_starts_in_its_clone_as_its_login(monkeypatch, tmp_path):
+def test_a_project_session_starts_in_its_clone_as_its_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     clone = tmp_path / "clone"
     clone.mkdir()
     login = tmp_path / "work"
@@ -134,26 +142,28 @@ def test_a_project_session_starts_in_its_clone_as_its_login(monkeypatch, tmp_pat
     )
     real_database = os.environ["WORKBENCH_DB"]
     monkeypatch.chdir(tmp_path)
-    seen = {}
+    seen = _Spawned()
 
-    def spawn(argv):
-        seen.update(argv=argv, cwd=str(Path.cwd()), env=dict(os.environ))
+    def spawn(argv: list[str]) -> int:
+        seen.argv, seen.cwd, seen.env = argv, str(Path.cwd()), dict(os.environ)
         return 0
 
     monkeypatch.setattr(remote_control, "remote_control_argv", lambda name=None: ["claude", name])
     monkeypatch.setattr(remote_control.pty, "spawn", spawn)
 
     assert remote_control.main(["--project", "3"]) == 0
-    assert seen["argv"] == ["claude", "pivot on homebox-core"]
-    assert seen["cwd"] == str(clone)
-    assert seen["env"]["CLAUDE_CONFIG_DIR"] == str(login)
-    assert seen["env"]["WORKBENCH_DB"] != real_database
+    assert seen.argv == ["claude", "pivot on homebox-core"]
+    assert seen.cwd == str(clone)
+    assert seen.env["CLAUDE_CONFIG_DIR"] == str(login)
+    assert seen.env["WORKBENCH_DB"] != real_database
     assert json.loads((login / ".claude.json").read_text())["projects"][str(clone)][
         "hasTrustDialogAccepted"
     ]
 
 
-def test_a_default_login_session_unsets_a_config_dir(monkeypatch, tmp_path):
+def test_a_default_login_session_unsets_a_config_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     clone = tmp_path / "clone"
     clone.mkdir()
     write_specs({1: SessionSpec(name="workbench", cwd=str(clone), config_dir=None)})
@@ -171,7 +181,7 @@ def test_a_default_login_session_unsets_a_config_dir(monkeypatch, tmp_path):
     assert (tmp_path / ".claude.json").exists()
 
 
-def test_a_session_without_a_spec_does_not_start(monkeypatch):
+def test_a_session_without_a_spec_does_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(remote_control.pty, "spawn", lambda argv: pytest.fail("started"))
 
     assert remote_control.main(["--project", "9"]) == 1
@@ -180,15 +190,26 @@ def test_a_session_without_a_spec_does_not_start(monkeypatch):
 # --- the deployer ---------------------------------------------------------
 
 
+@dataclass
+class _Spawned:
+    """What `remote_control` handed `pty.spawn`, and where it was standing."""
+
+    argv: list[str] = field(default_factory=list)
+    cwd: str = ""
+    env: dict[str, str] = field(default_factory=dict)
+
+
 class _Ran:
-    def __init__(self, returncode=0, stdout="", stderr=""):
+    def __init__(self, returncode: int = 0, stdout: str = "", stderr: str = "") -> None:
         self.returncode = returncode
         self.stdout = stdout
         self.stderr = stderr
 
 
 @pytest.fixture
-def systemctl(monkeypatch, tmp_path):
+def systemctl(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> tuple[dict[str, str], list[list[str]]]:
     """The deployer against a fake `systemctl`, wanting whatever `wanted` holds."""
     monkeypatch.setattr(deploy_module, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(deploy_module, "ensure_data_dir", lambda: None)
@@ -196,7 +217,7 @@ def systemctl(monkeypatch, tmp_path):
     wanted: dict[str, str] = {}
     ran: list[list[str]] = []
 
-    def run(argv, **kwargs):
+    def run(argv: list[str], **kwargs: object) -> _Ran:
         if "workbench.project_sessions" in argv:
             return _Ran(stdout="a warning line\n" + json.dumps(wanted) + "\n")
         ran.append(argv)
@@ -212,7 +233,9 @@ def unit(project_id: int) -> str:
     return f"workbench-project-session@{project_id}.service"
 
 
-def test_a_new_project_gets_its_session_started(systemctl):
+def test_a_new_project_gets_its_session_started(
+    systemctl: tuple[dict[str, str], list[list[str]]],
+) -> None:
     wanted, ran = systemctl
     wanted.update({"1": "aaa", "3": "bbb"})
 
@@ -224,7 +247,9 @@ def test_a_new_project_gets_its_session_started(systemctl):
     ]
 
 
-def test_an_unchanged_session_is_not_restarted(systemctl):
+def test_an_unchanged_session_is_not_restarted(
+    systemctl: tuple[dict[str, str], list[list[str]]],
+) -> None:
     """It may be somebody's live conversation."""
     wanted, ran = systemctl
     wanted.update({"1": "aaa"})
@@ -236,7 +261,9 @@ def test_an_unchanged_session_is_not_restarted(systemctl):
     assert ran == [["systemctl", "show", unit(1), "--property=ActiveState,UnitFileState"]]
 
 
-def test_a_changed_login_restarts_the_session(systemctl):
+def test_a_changed_login_restarts_the_session(
+    systemctl: tuple[dict[str, str], list[list[str]]],
+) -> None:
     wanted, ran = systemctl
     wanted.update({"3": "default-login"})
     deploy_module.converge_project_sessions()
@@ -248,7 +275,9 @@ def test_a_changed_login_restarts_the_session(systemctl):
     assert ran == [["systemctl", "try-restart", unit(3)]]
 
 
-def test_a_removed_project_has_its_session_stopped(systemctl):
+def test_a_removed_project_has_its_session_stopped(
+    systemctl: tuple[dict[str, str], list[list[str]]],
+) -> None:
     wanted, ran = systemctl
     wanted.update({"1": "aaa", "2": "bbb"})
     deploy_module.converge_project_sessions()
@@ -260,7 +289,11 @@ def test_a_removed_project_has_its_session_stopped(systemctl):
     assert ["systemctl", "disable", "--now", unit(2)] in ran
 
 
-def test_staging_starts_no_project_sessions(systemctl, monkeypatch, tmp_path):
+def test_staging_starts_no_project_sessions(
+    systemctl: tuple[dict[str, str], list[list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     wanted, ran = systemctl
     wanted.update({"1": "aaa"})
     monkeypatch.setattr(deploy_module, "restore_from", lambda: tmp_path / "production.db")

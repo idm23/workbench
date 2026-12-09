@@ -1,26 +1,37 @@
 """Several conversation runs, read as the one thread they are to the agent."""
 
-from workbench.database.models import RunEventKind, RunPhase, RunStatus
-from workbench.runs.chat import ChatMessage, SessionStart, chat_history, failed_without_a_word
+from collections.abc import Sequence
+
+from sqlalchemy.orm import Session
+
+from workbench.database.models import Project, Run, RunEventKind, RunPhase, RunStatus, Task
+from workbench.jsontypes import JsonObject
+from workbench.runs.chat import (
+    ChatEntry,
+    ChatMessage,
+    SessionStart,
+    chat_history,
+    failed_without_a_word,
+)
 from workbench.runs.store import append_event, create_conversation, create_run, finish_run
 
 
-def a_session(db, project, *said):
+def a_session(db: Session, project: Project, *said: tuple[RunEventKind, str]) -> Run:
     run = create_conversation(db, project, backend="fake")
     for kind, text in said:
-        payload = {"name": text} if kind is RunEventKind.TOOL_USE else {"text": text}
+        payload: JsonObject = {"name": text} if kind is RunEventKind.TOOL_USE else {"text": text}
         append_event(db, run.id, kind, payload)
     return run
 
 
-def shown(entries):
+def shown(entries: Sequence[ChatEntry]) -> list[str]:
     return [
         "--" if isinstance(entry, SessionStart) else f"{entry.kind}: {entry.text}"
         for entry in entries
     ]
 
 
-def test_every_session_reads_as_one_thread_with_a_marker_between(db, task):
+def test_every_session_reads_as_one_thread_with_a_marker_between(db: Session, task: Task) -> None:
     project = task.project
     a_session(db, project, (RunEventKind.INPUT, "hi"), (RunEventKind.TEXT, "hello"))
     a_session(db, project, (RunEventKind.INPUT, "again"), (RunEventKind.TEXT, "still here"))
@@ -35,7 +46,7 @@ def test_every_session_reads_as_one_thread_with_a_marker_between(db, task):
     ]
 
 
-def test_only_what_reads_as_conversation_is_shown(db, task):
+def test_only_what_reads_as_conversation_is_shown(db: Session, task: Task) -> None:
     """Thinking, results and notices are on the run's own page."""
     a_session(
         db,
@@ -56,14 +67,14 @@ def test_only_what_reads_as_conversation_is_shown(db, task):
     ]
 
 
-def test_a_task_run_is_not_part_of_the_project_chat(db, task):
+def test_a_task_run_is_not_part_of_the_project_chat(db: Session, task: Task) -> None:
     run = create_run(db, task, phase=RunPhase.EXECUTE, backend="fake")
     append_event(db, run.id, RunEventKind.TEXT, {"text": "working on the task"})
 
     assert chat_history(db, task.project.id) == []
 
 
-def test_the_newest_messages_are_kept_when_there_are_too_many(db, task):
+def test_the_newest_messages_are_kept_when_there_are_too_many(db: Session, task: Task) -> None:
     a_session(db, task.project, *[(RunEventKind.INPUT, f"m{n}") for n in range(5)])
 
     messages = [e for e in chat_history(db, task.project.id, limit=2) if isinstance(e, ChatMessage)]
@@ -71,7 +82,7 @@ def test_the_newest_messages_are_kept_when_there_are_too_many(db, task):
     assert [m.text for m in messages] == ["m3", "m4"]
 
 
-def test_a_session_that_failed_before_replying_is_reported(db, task):
+def test_a_session_that_failed_before_replying_is_reported(db: Session, task: Task) -> None:
     run = a_session(db, task.project, (RunEventKind.INPUT, "hi"))
     finish_run(db, run, RunStatus.FAILED, error="Not signed in.")
 
@@ -81,7 +92,7 @@ def test_a_session_that_failed_before_replying_is_reported(db, task):
     assert failed.error == "Not signed in."
 
 
-def test_a_session_that_replied_before_failing_is_not(db, task):
+def test_a_session_that_replied_before_failing_is_not(db: Session, task: Task) -> None:
     run = a_session(db, task.project, (RunEventKind.INPUT, "hi"), (RunEventKind.TEXT, "hello"))
     finish_run(db, run, RunStatus.FAILED, error="Window spent.")
 

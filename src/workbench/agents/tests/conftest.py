@@ -12,17 +12,19 @@ deliberate: the root conftest's own note is that the fixture which would have
 caught the last one lived in the wrong file.
 """
 
+from pathlib import Path
+
 import pytest
 
 
 @pytest.fixture(autouse=True)
-def isolated_home(tmp_path, monkeypatch):
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point `$HOME` at an empty directory, which reads as "no opinion"."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
 
 @pytest.fixture(autouse=True)
-def isolated_data_dir(tmp_path, monkeypatch):
+def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point `data/` at a temporary directory, as the root conftest does.
 
     That one lives in `tests/` and so does not reach the suites that sit

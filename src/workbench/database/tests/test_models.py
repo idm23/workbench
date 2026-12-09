@@ -5,11 +5,15 @@ the model definition is not self-evidently in force. These tests check the
 constraints actually bite at runtime rather than just existing in the DDL.
 """
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from workbench.agents.tests.helpers import at
 from workbench.config import DEFAULT_BACKEND
 from workbench.database.db import make_engine
 from workbench.database.models import (
@@ -27,7 +31,7 @@ from workbench.database.models import (
 
 
 @pytest.fixture
-def session(tmp_path):
+def session(tmp_path: Path) -> Iterator[Session]:
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
@@ -39,15 +43,17 @@ def _project(user: User, url: str = "https://github.com/idm23/workbench") -> Pro
     return Project(user=user, owner="idm23", repo="workbench", github_url=url)
 
 
-def test_user_owns_projects(session):
+def test_user_owns_projects(session: Session) -> None:
     user = User(name="ian")
     session.add(_project(user))
     session.commit()
 
-    assert session.get(User, user.id).projects[0].repo == "workbench"
+    owner = session.get(User, user.id)
+    assert owner is not None
+    assert owner.projects[0].repo == "workbench"
 
 
-def test_created_at_is_populated_automatically(session):
+def test_created_at_is_populated_automatically(session: Session) -> None:
     user = User(name="ian")
     session.add(user)
     session.commit()
@@ -55,7 +61,7 @@ def test_created_at_is_populated_automatically(session):
     assert user.created_at is not None
 
 
-def test_same_repo_twice_for_one_user_is_rejected(session):
+def test_same_repo_twice_for_one_user_is_rejected(session: Session) -> None:
     user = User(name="ian")
     session.add_all([_project(user), _project(user)])
 
@@ -63,21 +69,21 @@ def test_same_repo_twice_for_one_user_is_rejected(session):
         session.commit()
 
 
-def test_two_users_may_each_add_the_same_repo(session):
+def test_two_users_may_each_add_the_same_repo(session: Session) -> None:
     session.add_all([_project(User(name="ian")), _project(User(name="jake"))])
     session.commit()
 
     assert session.query(Project).count() == 2
 
 
-def test_duplicate_user_name_is_rejected(session):
+def test_duplicate_user_name_is_rejected(session: Session) -> None:
     session.add_all([User(name="ian"), User(name="ian")])
 
     with pytest.raises(IntegrityError):
         session.commit()
 
 
-def test_deleting_a_user_deletes_their_projects(session):
+def test_deleting_a_user_deletes_their_projects(session: Session) -> None:
     user = User(name="ian")
     session.add(_project(user))
     session.commit()
@@ -88,7 +94,7 @@ def test_deleting_a_user_deletes_their_projects(session):
     assert session.query(Project).count() == 0
 
 
-def test_foreign_keys_are_enforced(session):
+def test_foreign_keys_are_enforced(session: Session) -> None:
     """Guards the PRAGMA in db.py — without it SQLite accepts this silently."""
     session.add(
         Project(
@@ -111,19 +117,19 @@ def test_foreign_keys_are_enforced(session):
 # again, which is invisible until the database is opened by hand.
 
 
-def _task(project: Project, title: str = "Do the thing", **kwargs) -> Task:
+def _task(project: Project, title: str = "Do the thing", **kwargs: object) -> Task:
     return Task(project=project, title=title, **kwargs)
 
 
 @pytest.fixture
-def project(session) -> Project:
+def project(session: Session) -> Project:
     project = _project(User(name="ian"))
     session.add(project)
     session.commit()
     return project
 
 
-def test_task_defaults_to_open_at_the_top_level(session, project):
+def test_task_defaults_to_open_at_the_top_level(session: Session, project: Project) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -133,7 +139,9 @@ def test_task_defaults_to_open_at_the_top_level(session, project):
     assert task.parent_id is None
 
 
-def test_status_is_stored_as_its_value_not_its_member_name(session, project):
+def test_status_is_stored_as_its_value_not_its_member_name(
+    session: Session, project: Project
+) -> None:
     """The database, the rendered HTML, and the CSS class all read `done`."""
     task = _task(project, status=TaskStatus.DONE)
     session.add(task)
@@ -146,7 +154,7 @@ def test_status_is_stored_as_its_value_not_its_member_name(session, project):
     assert stored == "done"
 
 
-def test_status_comes_back_as_an_enum(session, project):
+def test_status_comes_back_as_an_enum(session: Session, project: Project) -> None:
     task = _task(project, status=TaskStatus.BLOCKED)
     session.add(task)
     session.commit()
@@ -159,7 +167,7 @@ def test_status_comes_back_as_an_enum(session, project):
     assert reloaded.status == "blocked"
 
 
-def test_deleting_a_task_deletes_its_children(session, project):
+def test_deleting_a_task_deletes_its_children(session: Session, project: Project) -> None:
     parent = _task(project, "parent")
     session.add(parent)
     session.commit()
@@ -172,7 +180,7 @@ def test_deleting_a_task_deletes_its_children(session, project):
     assert session.query(Task).count() == 0
 
 
-def test_deleting_a_project_deletes_its_whole_task_tree(session, project):
+def test_deleting_a_project_deletes_its_whole_task_tree(session: Session, project: Project) -> None:
     parent = _task(project, "parent")
     session.add(parent)
     session.commit()
@@ -185,7 +193,9 @@ def test_deleting_a_project_deletes_its_whole_task_tree(session, project):
     assert session.query(Task).count() == 0
 
 
-def test_deleting_a_task_deletes_its_runs_and_their_events(session, project):
+def test_deleting_a_task_deletes_its_runs_and_their_events(
+    session: Session, project: Project
+) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -202,7 +212,7 @@ def test_deleting_a_task_deletes_its_runs_and_their_events(session, project):
     assert session.query(RunEvent).count() == 0
 
 
-def test_run_starts_queued_and_unfinished(session, project):
+def test_run_starts_queued_and_unfinished(session: Session, project: Project) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -216,7 +226,7 @@ def test_run_starts_queued_and_unfinished(session, project):
     assert run.created_at is not None
 
 
-def test_event_payload_round_trips_as_a_dict(session, project):
+def test_event_payload_round_trips_as_a_dict(session: Session, project: Project) -> None:
     """The JSON column owns the encoding, so no call site should be parsing."""
     task = _task(project)
     session.add(task)
@@ -232,10 +242,10 @@ def test_event_payload_round_trips_as_a_dict(session, project):
 
     stored = session.query(RunEvent).one()
     assert stored.payload == payload
-    assert stored.payload["input"]["command"] == "ls -la"
+    assert at(stored.payload, "input", "command") == "ls -la"
 
 
-def test_one_sequence_number_per_run(session, project):
+def test_one_sequence_number_per_run(session: Session, project: Project) -> None:
     """Two events sharing a seq would make SSE replay skip or repeat one."""
     task = _task(project)
     session.add(task)
@@ -255,7 +265,7 @@ def test_one_sequence_number_per_run(session, project):
         session.commit()
 
 
-def test_two_runs_may_reuse_the_same_sequence_numbers(session, project):
+def test_two_runs_may_reuse_the_same_sequence_numbers(session: Session, project: Project) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -275,7 +285,7 @@ def test_two_runs_may_reuse_the_same_sequence_numbers(session, project):
     assert session.query(RunEvent).count() == 2
 
 
-def test_a_task_cannot_belong_to_a_missing_project(session):
+def test_a_task_cannot_belong_to_a_missing_project(session: Session) -> None:
     session.add(Task(project_id=9999, title="orphan"))
 
     with pytest.raises(IntegrityError):
@@ -296,7 +306,7 @@ def test_a_task_cannot_belong_to_a_missing_project(session):
         (RunStatus.CANCELLED, True),
     ],
 )
-def test_terminal_states(status, terminal):
+def test_terminal_states(status: RunStatus, terminal: bool) -> None:
     """awaiting_review is paused, not finished — approving it starts the next phase."""
     assert status.is_terminal is terminal
 
@@ -310,7 +320,7 @@ def test_terminal_states(status, terminal):
         (RunStatus.SUCCEEDED, False),
     ],
 )
-def test_active_states_hold_a_concurrency_slot(status, active):
+def test_active_states_hold_a_concurrency_slot(status: RunStatus, active: bool) -> None:
     """A run waiting on a person must not occupy a slot while it waits."""
     assert status.is_active is active
 
@@ -323,7 +333,7 @@ def test_active_states_hold_a_concurrency_slot(status, active):
 # Workbench's rather than any SDK's.
 
 
-def test_a_run_records_which_backend_produced_it(session, project):
+def test_a_run_records_which_backend_produced_it(session: Session, project: Project) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -335,7 +345,7 @@ def test_a_run_records_which_backend_produced_it(session, project):
     assert run.backend == DEFAULT_BACKEND
 
 
-def test_runs_from_different_backends_coexist(session, project):
+def test_runs_from_different_backends_coexist(session: Session, project: Project) -> None:
     """Switching backends must not relabel or invalidate earlier runs."""
     task = _task(project)
     session.add(task)
@@ -354,7 +364,7 @@ def test_runs_from_different_backends_coexist(session, project):
     assert backends == {"claude", "something-else"}
 
 
-def test_backend_is_not_constrained_to_a_known_set(session, project):
+def test_backend_is_not_constrained_to_a_known_set(session: Session, project: Project) -> None:
     """Adding a backend must not require a migration."""
     task = _task(project)
     session.add(task)
@@ -366,7 +376,7 @@ def test_backend_is_not_constrained_to_a_known_set(session, project):
     assert session.query(Run).one().backend == "a-backend-nobody-wrote-yet"
 
 
-def test_resume_token_is_stored_opaquely(session, project):
+def test_resume_token_is_stored_opaquely(session: Session, project: Project) -> None:
     """It means nothing except to the backend that issued it, so it is never parsed."""
     task = _task(project)
     session.add(task)
@@ -380,7 +390,7 @@ def test_resume_token_is_stored_opaquely(session, project):
     assert session.query(Run).one().resume_token == token
 
 
-def test_a_run_without_a_model_or_cost_is_valid(session, project):
+def test_a_run_without_a_model_or_cost_is_valid(session: Session, project: Project) -> None:
     """A locally hosted backend may report neither."""
     task = _task(project)
     session.add(task)
@@ -395,12 +405,12 @@ def test_a_run_without_a_model_or_cost_is_valid(session, project):
     assert run.total_cost_usd is None
 
 
-def test_project_backend_defaults_to_unset(session, project):
+def test_project_backend_defaults_to_unset(session: Session, project: Project) -> None:
     """Null means "use the configured default", not "claude"."""
     assert project.agent_backend is None
 
 
-def test_project_can_override_the_backend(session, project):
+def test_project_can_override_the_backend(session: Session, project: Project) -> None:
     project.agent_backend = "something-else"
     session.commit()
     session.expire_all()
@@ -408,7 +418,9 @@ def test_project_can_override_the_backend(session, project):
     assert session.query(Project).one().agent_backend == "something-else"
 
 
-def test_event_kinds_are_workbenchs_vocabulary_not_an_sdks(session, project):
+def test_event_kinds_are_workbenchs_vocabulary_not_an_sdks(
+    session: Session, project: Project
+) -> None:
     """Backends translate into these, so old runs stay readable after a switch."""
     task = _task(project)
     session.add(task)
@@ -430,7 +442,7 @@ def test_event_kinds_are_workbenchs_vocabulary_not_an_sdks(session, project):
     assert stored == set(RunEventKind)
 
 
-def test_event_kind_is_stored_as_its_value(session, project):
+def test_event_kind_is_stored_as_its_value(session: Session, project: Project) -> None:
     task = _task(project)
     session.add(task)
     session.commit()
@@ -444,7 +456,7 @@ def test_event_kind_is_stored_as_its_value(session, project):
     assert stored == "tool_use"
 
 
-def test_no_column_or_table_is_named_for_a_vendor():
+def test_no_column_or_table_is_named_for_a_vendor() -> None:
     """A schema that names one backend is a schema that assumes it."""
     named = [
         f"{table.name}.{column.name}"

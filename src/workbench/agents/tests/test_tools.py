@@ -12,7 +12,7 @@ asks for one by name.
 import json
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Never
 
 import httpx
 import pytest
@@ -31,10 +31,11 @@ from workbench.agents.tools import (
 )
 from workbench.config import agent_database
 from workbench.database.models import RunPhase
+from workbench.jsontypes import JsonObject, JsonValue
 
 
 @pytest.fixture
-def worktree(tmp_path) -> Path:
+def worktree(tmp_path: Path) -> Path:
     tree = tmp_path / "worktree"
     (tree / "src").mkdir(parents=True)
     (tree / "src" / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
@@ -45,13 +46,15 @@ def worktree(tmp_path) -> Path:
 
 
 @pytest.fixture
-def context(worktree, tmp_path, monkeypatch) -> ToolContext:
+def context(worktree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ToolContext:
     # Where the scratch database lands, rather than this checkout's own data/.
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
     return ToolContext(worktree=worktree, api_base="http://127.0.0.1:8787", run_id=7, task_id=3)
 
 
-def call(context: ToolContext, name: str, phase: RunPhase = RunPhase.EXECUTE, **args: Any):
+def call(
+    context: ToolContext, name: str, phase: RunPhase = RunPhase.EXECUTE, **args: JsonValue
+) -> ToolResult:
     """Dispatch one call that is expected to answer, rather than end the run.
 
     `submit_plan` is the only tool that does not, and the tests for it call
@@ -63,7 +66,7 @@ def call(context: ToolContext, name: str, phase: RunPhase = RunPhase.EXECUTE, **
     return result
 
 
-def test_reading_a_file_numbers_its_lines(context):
+def test_reading_a_file_numbers_its_lines(context: ToolContext) -> None:
     """`edit_file` matches on text, so a model that can cite a line number is
     one that can quote the right text back."""
     result = call(context, "read_file", path="src/app.py")
@@ -73,14 +76,14 @@ def test_reading_a_file_numbers_its_lines(context):
     assert "1│def main():" in result.text
 
 
-def test_reading_takes_a_window(context):
+def test_reading_takes_a_window(context: ToolContext) -> None:
     result = call(context, "read_file", path="src/app.py", offset=2, limit=1)
 
     assert "2│    return 1" in result.text
     assert "def main" not in result.text
 
 
-def test_a_long_file_says_where_it_was_cut(context, worktree):
+def test_a_long_file_says_where_it_was_cut(context: ToolContext, worktree: Path) -> None:
     """Text that stops with no marker is text the model treats as complete."""
     (worktree / "long.txt").write_text("\n".join(f"line {n}" for n in range(500)))
 
@@ -89,7 +92,7 @@ def test_a_long_file_says_where_it_was_cut(context, worktree):
     assert "more lines; read again with a later offset" in result.text
 
 
-def test_output_is_bounded(context, worktree):
+def test_output_is_bounded(context: ToolContext, worktree: Path) -> None:
     """Every result is both a row kept forever and a slice of a small context
     window. The window is the tighter of the two."""
     (worktree / "huge.txt").write_text("x" * (MAX_OUTPUT_CHARS * 3))
@@ -100,7 +103,7 @@ def test_output_is_bounded(context, worktree):
     assert "truncated" in result.text
 
 
-def test_listing_skips_the_git_directory(context):
+def test_listing_skips_the_git_directory(context: ToolContext) -> None:
     """Not correctness — the difference between a listing a 7B model can use
     and one buried under object files."""
     result = call(context, "list_files", path=".", depth=3)
@@ -109,7 +112,9 @@ def test_listing_skips_the_git_directory(context):
     assert ".git" not in result.text
 
 
-def test_listing_skips_the_git_pointer_file_in_a_worktree(context, worktree):
+def test_listing_skips_the_git_pointer_file_in_a_worktree(
+    context: ToolContext, worktree: Path
+) -> None:
     """Every worktree looks like this: `git worktree add` writes `.git` as a
     file pointing at the real gitdir, not as a directory. Filtering only
     directories put it at the top of every listing the agent asked for."""
@@ -122,7 +127,7 @@ def test_listing_skips_the_git_pointer_file_in_a_worktree(context, worktree):
     assert "README.md" in result.text
 
 
-def test_search_finds_matches_and_reports_none(context):
+def test_search_finds_matches_and_reports_none(context: ToolContext) -> None:
     found = call(context, "search", pattern="def main")
     missing = call(context, "search", pattern="def nonexistent_thing")
 
@@ -131,14 +136,16 @@ def test_search_finds_matches_and_reports_none(context):
     assert not missing.is_error  # finding nothing is an answer, not a failure
 
 
-def test_a_command_reports_its_exit_code(context):
+def test_a_command_reports_its_exit_code(context: ToolContext) -> None:
     result = call(context, "run_command", command="echo hello")
 
     assert "[exit 0]" in result.text
     assert "hello" in result.text
 
 
-def test_a_command_cannot_reach_this_instances_database(context, tmp_path):
+def test_a_command_cannot_reach_this_instances_database(
+    context: ToolContext, tmp_path: Path
+) -> None:
     """`alembic upgrade head` in a worktree must not migrate production (#87)."""
     result = call(context, "run_command", command='echo "db=$WORKBENCH_DB"')
 
@@ -146,7 +153,7 @@ def test_a_command_cannot_reach_this_instances_database(context, tmp_path):
     assert f"db={agent_database(context.worktree)}" in result.text
 
 
-def test_a_failing_command_is_information_not_a_tool_error(context):
+def test_a_failing_command_is_information_not_a_tool_error(context: ToolContext) -> None:
     """A red test is an answer to the question the model asked. Marking it an
     error invites a retry loop over something that is legitimately failing."""
     result = call(context, "run_command", command="exit 3")
@@ -155,34 +162,34 @@ def test_a_failing_command_is_information_not_a_tool_error(context):
     assert not result.is_error
 
 
-def test_a_command_runs_in_the_worktree(context, worktree):
+def test_a_command_runs_in_the_worktree(context: ToolContext, worktree: Path) -> None:
     result = call(context, "run_command", command="pwd")
 
     assert str(worktree.resolve()) in result.text
 
 
-def test_a_command_that_hangs_is_stopped(context):
+def test_a_command_that_hangs_is_stopped(context: ToolContext) -> None:
     result = call(context, "run_command", command="sleep 5", timeout=1)
 
     assert result.is_error
     assert "timed out" in result.text
 
 
-def test_writing_then_reading_a_file(context, worktree):
+def test_writing_then_reading_a_file(context: ToolContext, worktree: Path) -> None:
     written = call(context, "write_file", path="src/new.py", content="x = 1\n")
 
     assert not written.is_error
     assert (worktree / "src" / "new.py").read_text() == "x = 1\n"
 
 
-def test_editing_replaces_exact_text(context, worktree):
+def test_editing_replaces_exact_text(context: ToolContext, worktree: Path) -> None:
     result = call(context, "edit_file", path="src/app.py", old_text="return 1", new_text="return 2")
 
     assert not result.is_error
     assert "return 2" in (worktree / "src" / "app.py").read_text()
 
 
-def test_editing_text_that_is_not_there_says_to_quote_it_exactly(context):
+def test_editing_text_that_is_not_there_says_to_quote_it_exactly(context: ToolContext) -> None:
     """The commonest failure of a small model, and it recovers when told."""
     result = call(context, "edit_file", path="src/app.py", old_text="return 9", new_text="x")
 
@@ -190,7 +197,7 @@ def test_editing_text_that_is_not_there_says_to_quote_it_exactly(context):
     assert "quote it exactly" in result.text
 
 
-def test_an_ambiguous_edit_is_refused_with_the_count(context, worktree):
+def test_an_ambiguous_edit_is_refused_with_the_count(context: ToolContext, worktree: Path) -> None:
     (worktree / "twice.py").write_text("a = 1\na = 1\n")
 
     result = call(context, "edit_file", path="twice.py", old_text="a = 1", new_text="a = 2")
@@ -200,7 +207,7 @@ def test_an_ambiguous_edit_is_refused_with_the_count(context, worktree):
     assert (worktree / "twice.py").read_text() == "a = 1\na = 1\n"
 
 
-def test_an_ambiguous_edit_goes_through_when_asked(context, worktree):
+def test_an_ambiguous_edit_goes_through_when_asked(context: ToolContext, worktree: Path) -> None:
     (worktree / "twice.py").write_text("a = 1\na = 1\n")
 
     result = call(
@@ -211,7 +218,7 @@ def test_an_ambiguous_edit_goes_through_when_asked(context, worktree):
     assert (worktree / "twice.py").read_text() == "a = 2\na = 2\n"
 
 
-def test_a_path_outside_the_worktree_is_refused(context, tmp_path):
+def test_a_path_outside_the_worktree_is_refused(context: ToolContext, tmp_path: Path) -> None:
     """Not the security boundary — that is the unprivileged account — but a
     model that wanders into the deployment is a realistic failure of a small
     one, and refusing by construction is cheaper than noticing afterwards."""
@@ -222,14 +229,16 @@ def test_a_path_outside_the_worktree_is_refused(context, tmp_path):
     assert not (tmp_path / "escaped.py").exists()
 
 
-def test_an_absolute_path_outside_the_worktree_is_refused(context):
+def test_an_absolute_path_outside_the_worktree_is_refused(context: ToolContext) -> None:
     result = call(context, "read_file", path="/etc/passwd")
 
     assert result.is_error
     assert "outside the worktree" in result.text
 
 
-def test_a_symlink_out_of_the_worktree_is_refused(context, worktree, tmp_path):
+def test_a_symlink_out_of_the_worktree_is_refused(
+    context: ToolContext, worktree: Path, tmp_path: Path
+) -> None:
     """`resolve()` before comparing, so `..` and a symlink are one case."""
     secret = tmp_path / "secret.txt"
     secret.write_text("shh")
@@ -240,7 +249,7 @@ def test_a_symlink_out_of_the_worktree_is_refused(context, worktree, tmp_path):
     assert result.is_error
 
 
-def test_the_plan_phase_is_given_no_tool_that_writes():
+def test_the_plan_phase_is_given_no_tool_that_writes() -> None:
     """The Claude adapter gets read-only planning from the SDK's plan mode.
     Here it is the absence of the tools, which is the stronger guarantee: there
     is nothing to bypass."""
@@ -252,7 +261,9 @@ def test_the_plan_phase_is_given_no_tool_that_writes():
     assert "submit_plan" in offered
 
 
-def test_the_plan_phase_refuses_a_writing_tool_it_was_never_offered(context, worktree):
+def test_the_plan_phase_refuses_a_writing_tool_it_was_never_offered(
+    context: ToolContext, worktree: Path
+) -> None:
     """A model that hallucinates a tool must not get one because the
     dispatcher was more permissive than the schema it was handed."""
     result = dispatch(RunPhase.PLAN, "run_command", {"command": "touch escaped"}, context)
@@ -263,14 +274,14 @@ def test_the_plan_phase_refuses_a_writing_tool_it_was_never_offered(context, wor
     assert not (worktree / "escaped").exists()
 
 
-def test_an_unknown_tool_lists_what_there_is(context):
+def test_an_unknown_tool_lists_what_there_is(context: ToolContext) -> None:
     result = call(context, "invent_a_tool")
 
     assert result.is_error
     assert "list_files" in result.text
 
 
-def test_submitting_a_plan_ends_the_planning_run(context):
+def test_submitting_a_plan_ends_the_planning_run(context: ToolContext) -> None:
     call(context, "read_file", RunPhase.PLAN, path="src/app.py")
 
     result = dispatch(
@@ -289,7 +300,7 @@ def test_submitting_a_plan_ends_the_planning_run(context):
     assert result.subtasks[0].ready_to_execute
 
 
-def test_a_malformed_subtask_is_dropped_rather_than_crashing(context):
+def test_a_malformed_subtask_is_dropped_rather_than_crashing(context: ToolContext) -> None:
     """Defensive despite the schema, for the same reason the Claude adapter
     is: a small model deviates from what it was told to send."""
     call(context, "read_file", RunPhase.PLAN, path="src/app.py")
@@ -305,7 +316,7 @@ def test_a_malformed_subtask_is_dropped_rather_than_crashing(context):
     assert result.subtasks == []
 
 
-def test_a_verdict_before_looking_at_anything_is_refused(context):
+def test_a_verdict_before_looking_at_anything_is_refused(context: ToolContext) -> None:
     """What the first real run against a 7B did on turn one: reported
     needs_replanning — "the specification is too vague" — having read no file,
     listed no directory and run no command. That is a reflex, not a
@@ -316,10 +327,12 @@ def test_a_verdict_before_looking_at_anything_is_refused(context):
     assert "has not looked at anything" in result.text
 
 
-def test_a_verdict_after_looking_goes_through(context, monkeypatch):
+def test_a_verdict_after_looking_goes_through(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A task that genuinely cannot be done is still reportable — after one
     look. The refusal is about order, not about the answer."""
-    sent: dict[str, Any] = {}
+    sent: JsonObject = {}
     monkeypatch.setattr(
         httpx,
         "post",
@@ -335,7 +348,7 @@ def test_a_verdict_after_looking_goes_through(context, monkeypatch):
     assert sent["outcome"] == "needs_replanning"
 
 
-def test_a_plan_submitted_before_looking_at_anything_is_refused(context):
+def test_a_plan_submitted_before_looking_at_anything_is_refused(context: ToolContext) -> None:
     """The same reflex in the other phase: a plan written from the task title
     alone is not a plan."""
     result = dispatch(RunPhase.PLAN, "submit_plan", {"plan": "Looks easy enough"}, context)
@@ -344,7 +357,7 @@ def test_a_plan_submitted_before_looking_at_anything_is_refused(context):
     assert result.is_error
 
 
-def test_an_empty_plan_is_refused(context):
+def test_an_empty_plan_is_refused(context: ToolContext) -> None:
     call(context, "read_file", RunPhase.PLAN, path="src/app.py")
 
     result = dispatch(RunPhase.PLAN, "submit_plan", {"plan": "  "}, context)
@@ -353,12 +366,14 @@ def test_an_empty_plan_is_refused(context):
     assert result.is_error
 
 
-def test_reporting_an_outcome_posts_to_workbenchs_own_api(context, monkeypatch):
+def test_reporting_an_outcome_posts_to_workbenchs_own_api(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The same endpoint the Claude backend's skill curls, so the two backends
     converge on one code path above the seam."""
-    seen: dict[str, Any] = {}
+    seen: JsonObject = {}
 
-    def fake_post(url: str, json: dict, timeout: float):
+    def fake_post(url: str, json: JsonObject, timeout: float) -> httpx.Response:
         seen["url"] = url
         seen["json"] = json
         return httpx.Response(204, request=httpx.Request("POST", url))
@@ -373,7 +388,9 @@ def test_reporting_an_outcome_posts_to_workbenchs_own_api(context, monkeypatch):
     assert seen["json"] == {"outcome": "finished", "detail": "all done"}
 
 
-def test_an_unknown_outcome_is_refused_before_it_is_sent(context, monkeypatch):
+def test_an_unknown_outcome_is_refused_before_it_is_sent(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         httpx, "post", lambda *a, **k: pytest.fail("an invalid outcome was sent anyway")
     )
@@ -383,12 +400,14 @@ def test_an_unknown_outcome_is_refused_before_it_is_sent(context, monkeypatch):
     assert result.is_error
 
 
-def test_an_unreachable_workbench_does_not_end_the_run(context, monkeypatch):
+def test_an_unreachable_workbench_does_not_end_the_run(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The run still has its commits and its summary. Losing an HTTP call must
     not throw those away — an unreported run is already defined as one nobody
     assumes succeeded."""
 
-    def refuse(*args, **kwargs):
+    def refuse(*args: object, **kwargs: object) -> Never:
         raise httpx.ConnectError("nothing listening")
 
     monkeypatch.setattr(httpx, "post", refuse)
@@ -400,12 +419,14 @@ def test_an_unreachable_workbench_does_not_end_the_run(context, monkeypatch):
     assert "do not retry more than once" in result.text
 
 
-def test_a_crashing_tool_is_reported_rather_than_raised(context, monkeypatch):
+def test_a_crashing_tool_is_reported_rather_than_raised(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A tool that throws is the model's problem to route around, not the
     run's to die of."""
     from workbench.agents import tools as tools_module
 
-    def explode(*args, **kwargs):
+    def explode(*args: object, **kwargs: object) -> Never:
         raise RuntimeError("boom")
 
     monkeypatch.setitem(
@@ -425,7 +446,7 @@ def test_a_crashing_tool_is_reported_rather_than_raised(context, monkeypatch):
     assert "boom" in result.text
 
 
-def test_the_schemas_are_what_chat_completions_expects():
+def test_the_schemas_are_what_chat_completions_expects() -> None:
     """Sent verbatim to the endpoint, so a wrong shape is a run that fails at
     the first request with a message from someone else's server."""
     schemas = tools_for(RunPhase.EXECUTE)
@@ -436,13 +457,15 @@ def test_the_schemas_are_what_chat_completions_expects():
     assert json.loads(json.dumps(schemas))
 
 
-def test_asking_a_question_reports_it_as_an_outcome(context, monkeypatch):
+def test_asking_a_question_reports_it_as_an_outcome(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """It rides the outcome API rather than a route of its own: a question is
     the agent saying how the run went, recorded live so it survives the
     process that asked it."""
-    sent: dict[str, Any] = {}
+    sent: JsonObject = {}
 
-    def fake_post(url: str, json: dict, timeout: float):
+    def fake_post(url: str, json: JsonObject, timeout: float) -> httpx.Response:
         sent.update(url=url, **json)
         return httpx.Response(204, request=httpx.Request("POST", url))
 
@@ -457,7 +480,9 @@ def test_asking_a_question_reports_it_as_an_outcome(context, monkeypatch):
     assert "Stop now" in result.text
 
 
-def test_a_question_before_looking_at_anything_is_refused(context, monkeypatch):
+def test_a_question_before_looking_at_anything_is_refused(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Asking before reading is not a question, it is a reflex — and every one
     of them costs a person their attention."""
     monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("it asked anyway"))
@@ -468,14 +493,16 @@ def test_a_question_before_looking_at_anything_is_refused(context, monkeypatch):
     assert "has not looked at anything" in result.text
 
 
-def test_an_empty_question_is_refused(context, monkeypatch):
+def test_an_empty_question_is_refused(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("it asked anyway"))
     call(context, "read_file", path="src/app.py")
 
     assert call(context, "ask_user", question="   ").is_error
 
 
-def test_a_plan_run_cannot_ask(context):
+def test_a_plan_run_cannot_ask(context: ToolContext) -> None:
     """It could not act on the answer if it got one: the phase is read-only,
     and the plan's job is to name the fork clearly enough that the execute run
     knows what to ask about."""
@@ -493,10 +520,12 @@ def test_a_plan_run_cannot_ask(context):
 # rather than through the `call()` helper, to keep the two apart.
 
 
-def test_start_run_posts_to_workbenchs_own_api(context, monkeypatch):
-    seen: dict[str, Any] = {}
+def test_start_run_posts_to_workbenchs_own_api(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: JsonObject = {}
 
-    def fake_post(url: str, json: dict, timeout: float):
+    def fake_post(url: str, json: JsonObject, timeout: float) -> httpx.Response:
         seen["url"] = url
         seen["json"] = json
         return httpx.Response(
@@ -523,10 +552,12 @@ def test_start_run_posts_to_workbenchs_own_api(context, monkeypatch):
     assert "Started run 42" in result.text
 
 
-def test_start_run_forwards_an_explicit_agent_and_origin(context, monkeypatch):
-    seen: dict[str, Any] = {}
+def test_start_run_forwards_an_explicit_agent_and_origin(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: JsonObject = {}
 
-    def fake_post(url: str, json: dict, timeout: float):
+    def fake_post(url: str, json: JsonObject, timeout: float) -> httpx.Response:
         seen["json"] = json
         return httpx.Response(
             201,
@@ -553,7 +584,9 @@ def test_start_run_forwards_an_explicit_agent_and_origin(context, monkeypatch):
     assert seen["json"] == {"phase": "execute", "origin": "staging", "agent": "local"}
 
 
-def test_start_run_rejects_a_bad_phase_before_sending_anything(context, monkeypatch):
+def test_start_run_rejects_a_bad_phase_before_sending_anything(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("it asked anyway"))
 
     result = dispatch(
@@ -565,7 +598,9 @@ def test_start_run_rejects_a_bad_phase_before_sending_anything(context, monkeypa
     assert "'plan' or 'execute'" in result.text
 
 
-def test_start_run_rejects_a_missing_task_id(context, monkeypatch):
+def test_start_run_rejects_a_missing_task_id(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("it asked anyway"))
 
     result = dispatch(RunPhase.CONVERSATION, "start_run", {"phase": "plan"}, context)
@@ -575,11 +610,13 @@ def test_start_run_rejects_a_missing_task_id(context, monkeypatch):
     assert "task_id" in result.text
 
 
-def test_start_run_relays_a_refusal_from_the_api(context, monkeypatch):
+def test_start_run_relays_a_refusal_from_the_api(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The API's own reason — a parent task, the concurrency cap, an unknown
     agent — reaches the model verbatim rather than a generic failure."""
 
-    def fake_post(url: str, json: dict, timeout: float):
+    def fake_post(url: str, json: JsonObject, timeout: float) -> httpx.Response:
         return httpx.Response(
             422,
             json={"detail": "Break this into a sub-task and run that instead."},
@@ -595,8 +632,10 @@ def test_start_run_relays_a_refusal_from_the_api(context, monkeypatch):
     assert "sub-task" in result.text
 
 
-def test_start_run_reports_an_unreachable_workbench(context, monkeypatch):
-    def refuse(*args, **kwargs):
+def test_start_run_reports_an_unreachable_workbench(
+    context: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: object, **kwargs: object) -> Never:
         raise httpx.ConnectError("nothing listening")
 
     monkeypatch.setattr(httpx, "post", refuse)
@@ -608,7 +647,7 @@ def test_start_run_reports_an_unreachable_workbench(context, monkeypatch):
     assert "Could not reach Workbench" in result.text
 
 
-def test_start_run_is_not_available_while_executing(context):
+def test_start_run_is_not_available_while_executing(context: ToolContext) -> None:
     """A run that is itself carrying out work has no business starting
     another one unasked — and execute mode gets the writing tools plus
     report_outcome/ask_user, not this."""
@@ -619,7 +658,7 @@ def test_start_run_is_not_available_while_executing(context):
     assert "not available in this phase" in result.text
 
 
-def test_start_run_is_not_available_while_planning(context):
+def test_start_run_is_not_available_while_planning(context: ToolContext) -> None:
     result = dispatch(RunPhase.PLAN, "start_run", {"task_id": 9, "phase": "plan"}, context)
 
     assert isinstance(result, ToolResult)
@@ -630,7 +669,7 @@ def test_start_run_is_not_available_while_planning(context):
 # --- Names a model reaches for ------------------------------------------------
 
 
-def test_open_file_is_understood_as_read_file(context):
+def test_open_file_is_understood_as_read_file(context: ToolContext) -> None:
     """gpt-oss's own spelling, asked for fourteen times in two planning runs."""
     result = call(
         context, "open_file", phase=RunPhase.PLAN, path="src/app.py", line_start=2, line_end=2
@@ -641,17 +680,19 @@ def test_open_file_is_understood_as_read_file(context):
     assert "def main" not in result.text
 
 
-def test_view_file_is_understood_too(context):
+def test_view_file_is_understood_too(context: ToolContext) -> None:
     assert not call(context, "view_file", phase=RunPhase.PLAN, path="src/app.py").is_error
 
 
-def test_every_alias_is_read_only():
+def test_every_alias_is_read_only() -> None:
     """The gate runs on the resolved name, so this is what keeps a spelling
     from ever reaching a tool that writes."""
     assert set(_ALIASES.values()) <= set(READ_ONLY_TOOLS)
 
 
-def test_a_directory_beyond_the_depth_is_named_not_dropped(context, worktree):
+def test_a_directory_beyond_the_depth_is_named_not_dropped(
+    context: ToolContext, worktree: Path
+) -> None:
     """`src/` holds only `workbench/`, and listing files alone made it vanish:
     a model at depth 1 was never told the code existed."""
     (worktree / "src" / "pkg" / "deep").mkdir(parents=True)
@@ -663,7 +704,7 @@ def test_a_directory_beyond_the_depth_is_named_not_dropped(context, worktree):
     assert "src/pkg/" in listing
 
 
-def test_no_matches_says_what_a_pattern_matches(context):
+def test_no_matches_says_what_a_pattern_matches(context: ToolContext) -> None:
     """A symbol and a filename in one regex returns nothing, forever, unless
     something says the pattern is matched against lines of text."""
     result = call(context, "search", pattern=r"main.*?app\.py")
@@ -672,7 +713,7 @@ def test_no_matches_says_what_a_pattern_matches(context):
     assert "path" in result.text
 
 
-def test_query_is_understood_as_the_search_pattern(context):
+def test_query_is_understood_as_the_search_pattern(context: ToolContext) -> None:
     """gpt-oss's own spelling, sent four times in a row under pressure."""
     result = dispatch(RunPhase.PLAN, "search", {"query": "def main"}, context)
 
@@ -698,13 +739,15 @@ LOOP = (
 
 
 @pytest.fixture
-def loop_file(worktree) -> Path:
+def loop_file(worktree: Path) -> Path:
     path = worktree / "src" / "loop.py"
     path.write_text(LOOP, encoding="utf-8")
     return path
 
 
-def test_a_pasted_gutter_is_removed_from_the_replacement(context, loop_file):
+def test_a_pasted_gutter_is_removed_from_the_replacement(
+    context: ToolContext, loop_file: Path
+) -> None:
     result = call(
         context,
         "edit_file",
@@ -717,7 +760,9 @@ def test_a_pasted_gutter_is_removed_from_the_replacement(context, loop_file):
     assert "        finish()\n        return 'made'" in loop_file.read_text()
 
 
-def test_a_replacement_still_carrying_line_numbers_is_refused(context, loop_file):
+def test_a_replacement_still_carrying_line_numbers_is_refused(
+    context: ToolContext, loop_file: Path
+) -> None:
     """A number followed by spaces cannot be told apart from indentation, so
     it is refused with a reason rather than guessed at."""
     result = call(
@@ -733,7 +778,9 @@ def test_a_replacement_still_carrying_line_numbers_is_refused(context, loop_file
     assert loop_file.read_text() == LOOP
 
 
-def test_a_quote_with_a_retyped_gutter_still_finds_its_lines(context, loop_file):
+def test_a_quote_with_a_retyped_gutter_still_finds_its_lines(
+    context: ToolContext, loop_file: Path
+) -> None:
     """Run 66's edit #3: the quote's gutter was retyped as spaces, a blank line
     became a bare number, and the replacement was correct under a tab gutter."""
     result = call(
@@ -753,7 +800,9 @@ def test_a_quote_with_a_retyped_gutter_still_finds_its_lines(context, loop_file)
     )
 
 
-def test_a_misindented_replacement_is_refused_not_moved(context, loop_file):
+def test_a_misindented_replacement_is_refused_not_moved(
+    context: ToolContext, loop_file: Path
+) -> None:
     """Run 66's edit #7, and the regression that shaped this design: a quote at
     one indentation and a replacement at another. Re-indenting to match put
     `return` inside the loop — valid Python, and wrong. It must be refused."""
@@ -770,7 +819,9 @@ def test_a_misindented_replacement_is_refused_not_moved(context, loop_file):
     assert loop_file.read_text() == LOOP
 
 
-def test_tabs_into_a_file_indented_with_spaces_are_refused(context, loop_file):
+def test_tabs_into_a_file_indented_with_spaces_are_refused(
+    context: ToolContext, loop_file: Path
+) -> None:
     """Run 66's edit #8, which the old tool accepted."""
     result = call(
         context,
@@ -784,7 +835,7 @@ def test_tabs_into_a_file_indented_with_spaces_are_refused(context, loop_file):
     assert loop_file.read_text() == LOOP
 
 
-def test_lines_can_be_replaced_by_number(context, loop_file):
+def test_lines_can_be_replaced_by_number(context: ToolContext, loop_file: Path) -> None:
     """How gpt-oss edits: it sent a line range in every edit of run 66."""
     result = call(
         context,
@@ -800,7 +851,7 @@ def test_lines_can_be_replaced_by_number(context, loop_file):
     assert "5│        finish()" in result.text  # shows the model what it did
 
 
-def test_a_line_past_the_end_appends(context, loop_file):
+def test_a_line_past_the_end_appends(context: ToolContext, loop_file: Path) -> None:
     result = call(
         context, "edit_file", path="src/loop.py", line_start=7, new_text="\n\ndef more():\n    pass"
     )
@@ -809,14 +860,14 @@ def test_a_line_past_the_end_appends(context, loop_file):
     assert loop_file.read_text().endswith("def more():\n    pass\n")
 
 
-def test_a_range_outside_the_file_says_how_to_append(context, loop_file):
+def test_a_range_outside_the_file_says_how_to_append(context: ToolContext, loop_file: Path) -> None:
     result = call(context, "edit_file", path="src/loop.py", line_start=40, new_text="x = 1")
 
     assert result.is_error
     assert "line_start=7" in result.text
 
 
-def test_a_file_already_broken_can_still_be_repaired(context, worktree):
+def test_a_file_already_broken_can_still_be_repaired(context: ToolContext, worktree: Path) -> None:
     """Held to compiling only if it compiled before — or one bad edit would
     lock the model out of fixing it."""
     broken = worktree / "src" / "broken.py"
@@ -829,7 +880,9 @@ def test_a_file_already_broken_can_still_be_repaired(context, worktree):
     assert not result.is_error, result.text
 
 
-def test_write_file_will_not_shrink_a_long_file_to_a_fragment(context, worktree):
+def test_write_file_will_not_shrink_a_long_file_to_a_fragment(
+    context: ToolContext, worktree: Path
+) -> None:
     """Run 66's edit #9: one new test written as the whole of a 1,637-line file."""
     long = worktree / "tests_long.py"
     long.write_text("".join(f"x_{i} = {i}\n" for i in range(100)), encoding="utf-8")
@@ -843,7 +896,9 @@ def test_write_file_will_not_shrink_a_long_file_to_a_fragment(context, worktree)
     assert long.read_text().count("\n") == 100
 
 
-def test_write_file_still_creates_and_rewrites_small_files(context, worktree):
+def test_write_file_still_creates_and_rewrites_small_files(
+    context: ToolContext, worktree: Path
+) -> None:
     assert not call(context, "write_file", path="new.py", content="x = 1\n").is_error
     assert not call(context, "write_file", path="new.py", content="y = 2\n").is_error
     assert (worktree / "new.py").read_text() == "y = 2\n"
@@ -852,7 +907,7 @@ def test_write_file_still_creates_and_rewrites_small_files(context, worktree):
 # --- Seeing what happened -----------------------------------------------------
 
 
-def test_long_command_output_keeps_its_verdict():
+def test_long_command_output_keeps_its_verdict() -> None:
     """pytest prints which test failed last. Run 69 never saw it."""
     output = "." * 50_000 + "\nFAILED tests/test_x.py::test_y - TypeError: 'model'\n1 failed"
 
@@ -864,11 +919,11 @@ def test_long_command_output_keeps_its_verdict():
     assert len(shown) < 7_000
 
 
-def test_short_command_output_is_untouched():
+def test_short_command_output_is_untouched() -> None:
     assert clip_output("ok\n") == "ok\n"
 
 
-def test_an_edit_says_which_lines_it_removed(context, worktree):
+def test_an_edit_says_which_lines_it_removed(context: ToolContext, worktree: Path) -> None:
     """Run 69 replaced seventeen lines with five and deleted a column, silently."""
     model = worktree / "src" / "model.py"
     model.write_text(
@@ -891,7 +946,9 @@ def test_an_edit_says_which_lines_it_removed(context, worktree):
     assert "backend = 1\n" not in result.text.split("no longer in the file")[1]
 
 
-def test_an_edit_that_removes_nothing_says_nothing_about_it(context, loop_file):
+def test_an_edit_that_removes_nothing_says_nothing_about_it(
+    context: ToolContext, loop_file: Path
+) -> None:
     result = call(
         context,
         "edit_file",
@@ -911,7 +968,9 @@ REPEATED = (
 )
 
 
-def test_line_start_says_which_repeated_quote_was_meant(context, worktree):
+def test_line_start_says_which_repeated_quote_was_meant(
+    context: ToolContext, worktree: Path
+) -> None:
     """It quoted a line that appears twice and named the line it meant. That is
     not ambiguous, and it was refused four times as though it were."""
     path = worktree / "src" / "repeated.py"
@@ -932,7 +991,9 @@ def test_line_start_says_which_repeated_quote_was_meant(context, worktree):
     assert text.index("login") > text.index("def two")
 
 
-def test_a_repeated_quote_without_a_line_does_not_suggest_replace_all(context, worktree):
+def test_a_repeated_quote_without_a_line_does_not_suggest_replace_all(
+    context: ToolContext, worktree: Path
+) -> None:
     """Told "or pass replace_all", it did, and changed three functions."""
     path = worktree / "src" / "repeated.py"
     path.write_text(REPEATED, encoding="utf-8")
@@ -950,7 +1011,9 @@ def test_a_repeated_quote_without_a_line_does_not_suggest_replace_all(context, w
     assert "lines 3, 10" in result.text
 
 
-def test_new_code_written_as_a_diff_loses_its_plus_signs(context, loop_file):
+def test_new_code_written_as_a_diff_loses_its_plus_signs(
+    context: ToolContext, loop_file: Path
+) -> None:
     result = call(
         context,
         "edit_file",
@@ -963,7 +1026,7 @@ def test_new_code_written_as_a_diff_loses_its_plus_signs(context, loop_file):
     assert loop_file.read_text().endswith("def more():\n    return 1\n")
 
 
-def test_commands_use_the_worktrees_own_virtualenv(context, worktree):
+def test_commands_use_the_worktrees_own_virtualenv(context: ToolContext, worktree: Path) -> None:
     """`pytest` and `python` should mean what they would in an activated shell."""
     bin_dir = worktree / ".venv" / "bin"
     bin_dir.mkdir(parents=True)
@@ -976,7 +1039,9 @@ def test_commands_use_the_worktrees_own_virtualenv(context, worktree):
     assert "from-the-worktree-venv" in result.text
 
 
-def test_a_line_that_does_not_point_at_the_quote_is_refused(context, worktree):
+def test_a_line_that_does_not_point_at_the_quote_is_refused(
+    context: ToolContext, worktree: Path
+) -> None:
     """Nearest-occurrence alone reached a different function's signature,
     thirty lines away, when run 74's retries were replayed."""
     path = worktree / "src" / "repeated.py"
@@ -1013,13 +1078,13 @@ MODULE = (
 
 
 @pytest.fixture
-def module(worktree) -> Path:
+def module(worktree: Path) -> Path:
     path = worktree / "src" / "protocol.py"
     path.write_text(MODULE, encoding="utf-8")
     return path
 
 
-def test_a_full_patch_updates_a_file_by_its_context(context, module):
+def test_a_full_patch_updates_a_file_by_its_context(context: ToolContext, module: Path) -> None:
     result = call(
         context,
         "apply_patch",
@@ -1034,7 +1099,7 @@ def test_a_full_patch_updates_a_file_by_its_context(context, module):
     assert "    def billing(self) -> str:\n        ...\n\n    def run" in module.read_text()
 
 
-def test_edit_file_forwards_a_bare_patch_with_its_path(context, module):
+def test_edit_file_forwards_a_bare_patch_with_its_path(context: ToolContext, module: Path) -> None:
     """How gpt-oss actually sent them: to edit_file, as `patch`, file in `path`."""
     result = call(
         context,
@@ -1047,7 +1112,7 @@ def test_edit_file_forwards_a_bare_patch_with_its_path(context, module):
     assert "        return None\n" in module.read_text()
 
 
-def test_a_chunk_that_does_not_match_changes_nothing(context, module):
+def test_a_chunk_that_does_not_match_changes_nothing(context: ToolContext, module: Path) -> None:
     result = call(
         context,
         "apply_patch",
@@ -1062,7 +1127,9 @@ def test_a_chunk_that_does_not_match_changes_nothing(context, module):
     assert module.read_text() == MODULE
 
 
-def test_a_block_retyped_one_level_out_is_shifted_back_uniformly(context, module):
+def test_a_block_retyped_one_level_out_is_shifted_back_uniformly(
+    context: ToolContext, module: Path
+) -> None:
     """Every context line four columns short: the model's structure, shifted."""
     result = call(
         context,
@@ -1077,7 +1144,7 @@ def test_a_block_retyped_one_level_out_is_shifted_back_uniformly(context, module
     assert "    def run(self) -> None:\n        return None\n" in module.read_text()
 
 
-def test_the_header_hint_picks_the_right_place(context, module):
+def test_the_header_hint_picks_the_right_place(context: ToolContext, module: Path) -> None:
     result = call(
         context,
         "apply_patch",
@@ -1092,7 +1159,7 @@ def test_the_header_hint_picks_the_right_place(context, module):
     assert text.count("        ...") == 1 and "        pass" in text.split("def run")[1]
 
 
-def test_files_can_be_added_and_deleted(context, worktree, module):
+def test_files_can_be_added_and_deleted(context: ToolContext, worktree: Path, module: Path) -> None:
     result = call(
         context,
         "apply_patch",
@@ -1107,7 +1174,9 @@ def test_files_can_be_added_and_deleted(context, worktree, module):
     assert not module.exists()
 
 
-def test_a_patch_is_applied_whole_or_not_at_all(context, worktree, module):
+def test_a_patch_is_applied_whole_or_not_at_all(
+    context: ToolContext, worktree: Path, module: Path
+) -> None:
     """The second file would not compile, so the first is not written either."""
     (worktree / "src" / "other.py").write_text("y = 2\n", encoding="utf-8")
 

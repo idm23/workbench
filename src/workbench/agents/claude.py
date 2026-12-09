@@ -18,11 +18,10 @@ import logging
 import shutil
 import socket
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import claude_agent_sdk
 from claude_agent_sdk import (
@@ -31,6 +30,8 @@ from claude_agent_sdk import (
     ClaudeSDKClient,
     ClaudeSDKError,
     CLINotFoundError,
+    ContentBlock,
+    Message,
     PermissionMode,
     RateLimitEvent,
     ResultError,
@@ -67,6 +68,7 @@ from workbench.config import (
     port,
 )
 from workbench.database.models import RunEventKind, RunPhase
+from workbench.jsontypes import JsonObject, JsonValue
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +201,7 @@ def _clip(text: str) -> str:
     return f"{text[:MAX_PAYLOAD_CHARS]}\n… truncated, {dropped} more characters"
 
 
-def _clip_value(value: Any) -> Any:
+def _clip_value(value: JsonValue) -> JsonValue:
     """Bound the strings inside a tool's input, keeping its shape.
 
     Tool inputs are dictionaries whose values are mostly small — a path, a
@@ -215,7 +217,7 @@ def _clip_value(value: Any) -> Any:
     return value
 
 
-def _tool_result_text(content: str | list[dict[str, Any]] | None) -> str:
+def _tool_result_text(content: str | Sequence[JsonObject] | None) -> str:
     """Flatten a tool result into something a browser can render.
 
     The SDK hands back either a string or a list of content blocks. The blocks
@@ -236,7 +238,7 @@ def _tool_result_text(content: str | list[dict[str, Any]] | None) -> str:
     return _clip("\n".join(parts))
 
 
-def _blocks_to_events(content: list[Any]) -> list[AgentEvent]:
+def _blocks_to_events(content: Sequence[ContentBlock]) -> list[AgentEvent]:
     """Translate one message's content blocks into Workbench's vocabulary.
 
     A block type with no equivalent becomes a `notice` rather than a new
@@ -286,7 +288,7 @@ def _blocks_to_events(content: list[Any]) -> list[AgentEvent]:
     return events
 
 
-def translate(message: Any) -> list[AgentEvent]:
+def translate(message: Message) -> list[AgentEvent]:
     """One SDK message to zero or more events.
 
     Split out from the streaming loop so the mapping can be tested against
@@ -397,37 +399,37 @@ def prompt_for(request: AgentRequest) -> str:
 
 
 def _options(request: AgentRequest) -> ClaudeAgentOptions:
-    options: dict[str, Any] = {
-        "cwd": request.worktree,
-        "permission_mode": _permission_mode(request.phase),
-        "max_turns": _max_turns(request.phase),
-        "model": request.model,
-        "resume": request.resume_token,
+    options = ClaudeAgentOptions(
+        cwd=request.worktree,
+        permission_mode=_permission_mode(request.phase),
+        max_turns=_max_turns(request.phase),
+        model=request.model,
+        resume=request.resume_token,
         # The agent works in a throwaway worktree of the project, so the
         # project's own CLAUDE.md and settings are exactly the context it
         # should have.
-        "setting_sources": ["project"],
-        "env": _env_for(request),
-    }
+        setting_sources=["project"],
+        env=_env_for(request),
+    )
     if request.phase is RunPhase.PLAN:
         # Structured output, not a tool call — the one decomposition
         # mechanism that works under real plan mode. See _PLAN_OUTPUT_FORMAT.
-        options["output_format"] = _PLAN_OUTPUT_FORMAT
+        options.output_format = _PLAN_OUTPUT_FORMAT
     elif request.phase is RunPhase.REVIEW:
-        options["output_format"] = _REVIEW_OUTPUT_FORMAT
+        options.output_format = _REVIEW_OUTPUT_FORMAT
     elif request.phase is RunPhase.CONVERSATION:
         # Task management, not outcome reporting — a conversation has no
         # single task to call finished or failed. It can still start a run
         # on one, through workbench-runs, when the person actually asks.
-        options["plugins"] = [{"type": "local", "path": str(_PLUGIN_DIR)}]
-        options["skills"] = [_TASKS_SKILL, _RUNS_SKILL]
+        options.plugins = [{"type": "local", "path": str(_PLUGIN_DIR)}]
+        options.skills = [_TASKS_SKILL, _RUNS_SKILL]
     else:
         # These only make sense once tools can actually run, which plan mode
         # does not allow — which is also why a plan run cannot ask a question
         # and is still told to state its interpretation instead.
-        options["plugins"] = [{"type": "local", "path": str(_PLUGIN_DIR)}]
-        options["skills"] = [_OUTCOME_SKILL, _QUESTION_SKILL]
-    return ClaudeAgentOptions(**options)
+        options.plugins = [{"type": "local", "path": str(_PLUGIN_DIR)}]
+        options.skills = [_OUTCOME_SKILL, _QUESTION_SKILL]
+    return options
 
 
 def _is_forgotten_session(exc: ClaudeSDKError) -> bool:
@@ -581,7 +583,7 @@ class CredentialWindow:
         return self.renewable_until is not None and self.renewable_until <= datetime.now(UTC)
 
 
-def _moment(value: Any) -> datetime | None:
+def _moment(value: JsonValue) -> datetime | None:
     """One of the file's timestamps as a datetime, or None if it is not one.
 
     Milliseconds, unlike the seconds the SDK hands to `runs.rate_limits` — the
@@ -652,7 +654,7 @@ def _login_command(cli: str | None) -> tuple[str, ...]:
 
 
 def read_credential(
-    payload: dict[str, Any],
+    payload: JsonObject,
     cli: str | None = None,
     window: CredentialWindow | None = None,
 ) -> CredentialStatus:
@@ -669,7 +671,10 @@ def read_credential(
     same as they did before.
     """
     method = str(payload.get("authMethod") or "").strip()
-    account = payload.get("email") or payload.get("orgName") or None
+    email, org = payload.get("email"), payload.get("orgName")
+    account = (
+        (email if isinstance(email, str) else "") or (org if isinstance(org, str) else "") or None
+    )
 
     if method == "claude.ai":
         who = account or "this account"
@@ -889,6 +894,17 @@ def skip_first_run_setup(path: Path, workspace: Path) -> None:
     staged.replace(path)
 
 
+@dataclass
+class _Conversation:
+    """What a run's turns have shown so far, shared by every turn of it."""
+
+    #: What actually answered, which is what gets recorded: `request.model`
+    #: is only ever a preference.
+    model: str | None = None
+    #: The SDK's final message for the latest turn, or None while one is under way.
+    last_result: ResultMessage | None = None
+
+
 class ClaudeBackend:
     """Drives Claude through `claude_agent_sdk`.
 
@@ -946,23 +962,18 @@ class ClaudeBackend:
                 f"There is no Claude login named {request.login!r} on this machine."
             )
             return
-        model: str | None = None
-        last_result: ResultMessage | None = None
+        seen = _Conversation()
 
         async def turn(client: ClaudeSDKClient) -> AsyncIterator[AgentEvent]:
-            nonlocal model, last_result
             async for message in client.receive_response():
                 if isinstance(message, AssistantMessage) and message.model:
-                    # What actually answered, which is what gets recorded —
-                    # `request.model` is only ever a preference.
-                    model = message.model
+                    seen.model = message.model
                 if isinstance(message, ResultMessage):
-                    last_result = message
+                    seen.last_result = message
                 for event in translate(message):
                     yield event
 
         async def drive(options: ClaudeAgentOptions) -> AsyncIterator[AgentEvent]:
-            nonlocal last_result
             async with ClaudeSDKClient(options=options) as client:
                 await client.query(prompt_for(request))
                 async for event in turn(client):
@@ -974,12 +985,12 @@ class ClaudeBackend:
                 # since nothing above expects an error partway through a
                 # conversation to be followed by more of it.
                 if request.inputs is not None:
-                    while last_result is not None and not last_result.is_error:
+                    while seen.last_result is not None and not seen.last_result.is_error:
                         try:
                             text = await anext(request.inputs)
                         except StopAsyncIteration:
                             break
-                        last_result = None
+                        seen.last_result = None
                         await client.query(text)
                         async for event in turn(client):
                             yield event
@@ -1008,7 +1019,7 @@ class ClaudeBackend:
                 # fresh session, forgetting the old conversation but working
                 # again, is what a person would do by hand anyway.
                 logger.warning("Resume token %r is stale, starting fresh.", options.resume)
-                last_result = None
+                seen.last_result = None
                 try:
                     async for event in drive(replace(options, resume=None)):
                         yield event
@@ -1018,7 +1029,7 @@ class ClaudeBackend:
                     return
                 except ClaudeSDKError as retry_exc:
                     logger.exception("Claude run failed even after starting fresh.")
-                    yield AgentFailed(f"The agent failed: {retry_exc}", model=model)
+                    yield AgentFailed(f"The agent failed: {retry_exc}", model=seen.model)
                     return
             else:
                 # Everything else the SDK raises — a dropped connection, a
@@ -1026,9 +1037,10 @@ class ClaudeBackend:
                 # have committed work before this, so it is a failure rather
                 # than unavailability.
                 logger.exception("Claude run failed.")
-                yield AgentFailed(f"The agent failed: {exc}", model=model)
+                yield AgentFailed(f"The agent failed: {exc}", model=seen.model)
                 return
 
+        model, last_result = seen.model, seen.last_result
         if last_result is None:
             # The stream ended without the SDK's final message for its last
             # turn. Whatever the agent did is still in the worktree, so this

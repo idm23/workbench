@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from workbench.database.db import session_scope
 from workbench.database.models import Run, RunEvent, RunStatus
+from workbench.jsontypes import JsonObject
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class Frame:
 
     seq: int
     kind: str
-    payload: dict
+    payload: JsonObject
 
     def render(self) -> str:
         """The wire format.

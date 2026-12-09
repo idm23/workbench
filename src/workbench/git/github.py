@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import httpx
 
 from workbench.config import github_token_setting
+from workbench.jsontypes import JsonValue, json_str
 
 API_ROOT = "https://api.github.com"
 TIMEOUT_SECONDS = 5.0
@@ -224,7 +225,7 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-def _validation_detail(payload: object) -> str:
+def _validation_detail(payload: JsonValue) -> str:
     """A readable explanation from a 422's body.
 
     GitHub's `errors` entries carry a `message` for some failures (a
@@ -238,7 +239,8 @@ def _validation_detail(payload: object) -> str:
     raw_errors = payload.get("errors")
     errors = raw_errors if isinstance(raw_errors, list) else []
     parts = [
-        error.get("message") or f"{error.get('field', '?')}: {error.get('code', '?')}"
+        json_str(error.get("message"))
+        or f"{json_str(error.get('field')) or '?'}: {json_str(error.get('code')) or '?'}"
         for error in errors
         if isinstance(error, dict)
     ]

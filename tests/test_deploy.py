@@ -15,8 +15,10 @@ import ast
 import importlib.util
 import sqlite3
 import subprocess
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -44,14 +46,14 @@ from workbench.deploy import (
 )
 
 
-def git(path, *args) -> str:
+def git(path: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=path, check=True, capture_output=True, text=True
     ).stdout.strip()
 
 
 @pytest.fixture(autouse=True)
-def no_privileged_installs(monkeypatch):
+def no_privileged_installs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never let these tests touch /etc.
 
     `deploy()` now converges the units on an idle tick as well as a real one,
@@ -74,7 +76,7 @@ def no_privileged_installs(monkeypatch):
 
 
 @pytest.fixture
-def checkout(tmp_path, monkeypatch):
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     """A checkout with an `origin` it can actually fetch from.
 
     origin is a second local repository rather than a mock, so `git fetch` and
@@ -105,19 +107,23 @@ def checkout(tmp_path, monkeypatch):
     return work, origin
 
 
-def advance_origin(origin) -> None:
+def advance_origin(origin: Path) -> None:
     (origin / "README.md").write_text("two\n")
     git(origin, "add", ".")
     git(origin, "commit", "-qm", "second")
 
 
-def test_no_new_commits_is_a_no_op(checkout, monkeypatch):
+def test_no_new_commits_is_a_no_op(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
 
     assert isinstance(deploy(), AlreadyCurrent)
 
 
-def test_a_checkout_on_another_branch_is_left_alone(checkout, monkeypatch):
+def test_a_checkout_on_another_branch_is_left_alone(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Someone is working on the server by hand; do not yank the tree."""
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -131,7 +137,9 @@ def test_a_checkout_on_another_branch_is_left_alone(checkout, monkeypatch):
     assert git(work, "rev-parse", "--abbrev-ref", "HEAD") == "experiment"
 
 
-def test_uncommitted_work_blocks_the_deploy(checkout, monkeypatch):
+def test_uncommitted_work_blocks_the_deploy(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A dirty checkout is someone's work in progress, not something to discard."""
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -145,7 +153,9 @@ def test_uncommitted_work_blocks_the_deploy(checkout, monkeypatch):
     assert (work / "README.md").read_text() == "edited by hand\n"
 
 
-def test_uncommitted_work_blocks_a_commit_that_touches_nothing_it_owns(checkout, monkeypatch):
+def test_uncommitted_work_blocks_a_commit_that_touches_nothing_it_owns(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The case `git merge --ff-only` waves through, and the reason for the
     explicit check.
 
@@ -172,7 +182,9 @@ def test_uncommitted_work_blocks_a_commit_that_touches_nothing_it_owns(checkout,
     assert (work / "README.md").read_text() == "edited by hand\n"
 
 
-def test_a_staged_change_blocks_the_deploy(checkout, monkeypatch):
+def test_a_staged_change_blocks_the_deploy(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Staged but uncommitted is still work in progress."""
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -186,7 +198,9 @@ def test_a_staged_change_blocks_the_deploy(checkout, monkeypatch):
     assert result.step == "checking for local changes"
 
 
-def test_untracked_files_do_not_block_a_deploy(checkout, monkeypatch):
+def test_untracked_files_do_not_block_a_deploy(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A scratch file or a stray log is not work in progress.
 
     Git still refuses on its own if an incoming commit would overwrite an
@@ -201,7 +215,9 @@ def test_untracked_files_do_not_block_a_deploy(checkout, monkeypatch):
     assert (work / "scratch.log").read_text() == "noise\n"
 
 
-def test_a_diverged_checkout_is_never_rewritten(checkout, monkeypatch):
+def test_a_diverged_checkout_is_never_rewritten(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """--ff-only, so a local commit is preserved rather than reset away."""
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -217,7 +233,9 @@ def test_a_diverged_checkout_is_never_rewritten(checkout, monkeypatch):
     assert git(work, "rev-parse", "HEAD") == local_head
 
 
-def test_a_missing_remote_fails_without_touching_the_checkout(checkout, monkeypatch):
+def test_a_missing_remote_fails_without_touching_the_checkout(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, _ = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
     head = git(work, "rev-parse", "HEAD")
@@ -230,7 +248,9 @@ def test_a_missing_remote_fails_without_touching_the_checkout(checkout, monkeypa
     assert git(work, "rev-parse", "HEAD") == head
 
 
-def test_deploy_branch_is_configurable(checkout, monkeypatch):
+def test_deploy_branch_is_configurable(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A checkout following `release` must ignore commits landing on main."""
     _, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "release")
@@ -242,7 +262,7 @@ def test_deploy_branch_is_configurable(checkout, monkeypatch):
     assert "not 'release'" in result.message
 
 
-def test_results_are_distinguishable_without_catching_anything():
+def test_results_are_distinguishable_without_catching_anything() -> None:
     """The contract the systemd unit depends on: outcomes are values."""
     assert not isinstance(AlreadyCurrent("abc123"), DeployFailed)
     assert not isinstance(Deployed("abc123"), DeployFailed)
@@ -255,7 +275,9 @@ def test_results_are_distinguishable_without_catching_anything():
 # the thing it exists for, which nothing else in this file proves.
 
 
-def test_new_commits_are_fast_forwarded_in(checkout, monkeypatch):
+def test_new_commits_are_fast_forwarded_in(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
     advance_origin(origin)
@@ -267,7 +289,9 @@ def test_new_commits_are_fast_forwarded_in(checkout, monkeypatch):
     assert git(work, "rev-parse", "HEAD") == git(origin, "rev-parse", "HEAD")
 
 
-def test_advancing_reports_the_revision_it_landed_on(checkout, monkeypatch):
+def test_advancing_reports_the_revision_it_landed_on(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
     advance_origin(origin)
@@ -278,7 +302,9 @@ def test_advancing_reports_the_revision_it_landed_on(checkout, monkeypatch):
     assert result.revision == git(work, "rev-parse", "--short", "HEAD")
 
 
-def test_several_commits_land_in_one_go(checkout, monkeypatch):
+def test_several_commits_land_in_one_go(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A weekend of merges is one deploy, not one per commit."""
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -292,7 +318,9 @@ def test_several_commits_land_in_one_go(checkout, monkeypatch):
     assert (work / "file2.txt").exists()
 
 
-def test_advancing_twice_is_a_no_op_the_second_time(checkout, monkeypatch):
+def test_advancing_twice_is_a_no_op_the_second_time(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The timer fires every few minutes; all but one tick must do nothing."""
     _, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -302,7 +330,9 @@ def test_advancing_twice_is_a_no_op_the_second_time(checkout, monkeypatch):
     assert isinstance(advance_checkout(), AlreadyCurrent)
 
 
-def test_a_failed_rebuild_is_reported_not_raised(checkout, monkeypatch):
+def test_a_failed_rebuild_is_reported_not_raised(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """deploy() composes the halves: a rebuild failure surfaces as a result."""
     _, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
@@ -318,7 +348,9 @@ def test_a_failed_rebuild_is_reported_not_raised(checkout, monkeypatch):
     assert result.step == "applying migrations"
 
 
-def test_a_successful_rebuild_reports_the_new_revision(checkout, monkeypatch):
+def test_a_successful_rebuild_reports_the_new_revision(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, origin = checkout
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
     advance_origin(origin)
@@ -330,13 +362,15 @@ def test_a_successful_rebuild_reports_the_new_revision(checkout, monkeypatch):
     assert result.revision == git(work, "rev-parse", "--short", "HEAD")
 
 
-def test_nothing_is_rebuilt_when_there_is_nothing_to_deploy(checkout, monkeypatch):
+def test_nothing_is_rebuilt_when_there_is_nothing_to_deploy(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The common tick must not pay for a sync and a restart."""
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "main")
     calls: list[int] = []
     monkeypatch.setattr(
         "workbench.deploy.rebuild_and_restart",
-        lambda: calls.append(1),  # pyright: ignore[reportArgumentType]
+        lambda: calls.append(1),
     )
 
     assert isinstance(deploy(), AlreadyCurrent)
@@ -350,7 +384,7 @@ def test_nothing_is_rebuilt_when_there_is_nothing_to_deploy(checkout, monkeypatc
 # Production must never do this: it would be overwriting live data every deploy.
 
 
-def make_database(path, rows: int = 3) -> None:
+def make_database(path: Path, rows: int = 3) -> None:
     """A WAL-mode database with content, like the one on the server."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as connection, connection:
@@ -361,18 +395,22 @@ def make_database(path, rows: int = 3) -> None:
         )
 
 
-def count_users(path) -> int:
+def count_users(path: Path) -> int:
     with closing(sqlite3.connect(path)) as connection:
         return connection.execute("SELECT count(*) FROM users").fetchone()[0]
 
 
-def test_no_restore_configured_is_a_no_op(checkout, monkeypatch):
+def test_no_restore_configured_is_a_no_op(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("WORKBENCH_RESTORE_FROM", raising=False)
 
     assert restore_snapshot() is None
 
 
-def test_a_snapshot_replaces_this_instances_database(checkout, tmp_path, monkeypatch):
+def test_a_snapshot_replaces_this_instances_database(
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, _ = checkout
     source = tmp_path / "prod" / "workbench.db"
     make_database(source, rows=5)
@@ -383,7 +421,9 @@ def test_a_snapshot_replaces_this_instances_database(checkout, tmp_path, monkeyp
     assert count_users(work / "data" / "workbench.db") == 5
 
 
-def test_a_snapshot_overwrites_what_staging_already_had(checkout, tmp_path, monkeypatch):
+def test_a_snapshot_overwrites_what_staging_already_had(
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Staging is disposable; each deploy starts from production's rows again."""
     work, _ = checkout
     source = tmp_path / "prod" / "workbench.db"
@@ -398,8 +438,8 @@ def test_a_snapshot_overwrites_what_staging_already_had(checkout, tmp_path, monk
 
 
 def test_restoring_from_a_live_wal_database_captures_committed_rows(
-    checkout, tmp_path, monkeypatch
-):
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The reason this uses sqlite3's backup API rather than copying the file.
 
     With WAL, committed data lives partly in the write-ahead log, so a plain
@@ -422,7 +462,9 @@ def test_restoring_from_a_live_wal_database_captures_committed_rows(
         held_open.close()
 
 
-def test_a_missing_snapshot_is_reported_not_ignored(checkout, tmp_path, monkeypatch):
+def test_a_missing_snapshot_is_reported_not_ignored(
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Silently skipping would make staging quietly stop testing what it exists for."""
     monkeypatch.setenv("WORKBENCH_RESTORE_FROM", str(tmp_path / "nope.db"))
 
@@ -432,7 +474,9 @@ def test_a_missing_snapshot_is_reported_not_ignored(checkout, tmp_path, monkeypa
     assert result.step == "restoring the database snapshot"
 
 
-def test_acceptance_only_runs_where_data_is_disposable(checkout, monkeypatch):
+def test_acceptance_only_runs_where_data_is_disposable(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Acceptance creates records, so it must not touch data anyone relies on.
 
     Gated on restoring a snapshot rather than on "is not production": any
@@ -444,7 +488,7 @@ def test_acceptance_only_runs_where_data_is_disposable(checkout, monkeypatch):
     calls: list[list[str]] = []
     monkeypatch.setattr(
         "workbench.deploy._run",
-        lambda argv, **_: calls.append(argv),  # pyright: ignore[reportArgumentType]
+        lambda argv, **_: calls.append(argv),
     )
 
     run_acceptance()
@@ -452,7 +496,9 @@ def test_acceptance_only_runs_where_data_is_disposable(checkout, monkeypatch):
     assert calls == []
 
 
-def test_acceptance_runs_when_a_snapshot_is_restored(checkout, tmp_path, monkeypatch):
+def test_acceptance_runs_when_a_snapshot_is_restored(
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     work, _ = checkout
     source = tmp_path / "prod" / "workbench.db"
     make_database(source)
@@ -463,8 +509,8 @@ def test_acceptance_runs_when_a_snapshot_is_restored(checkout, tmp_path, monkeyp
 
     calls: list[list[str]] = []
 
-    def fake_run(argv, **_):
-        calls.append(argv)
+    def fake_run(argv: Sequence[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr("workbench.deploy._run", fake_run)
@@ -484,7 +530,7 @@ def test_acceptance_runs_when_a_snapshot_is_restored(checkout, tmp_path, monkeyp
 # there are no privileges to drop.
 
 
-def test_the_owner_environment_points_home_at_the_owner(checkout):
+def test_the_owner_environment_points_home_at_the_owner(checkout: tuple[Path, Path]) -> None:
     """setuid does not relocate HOME the way a login would.
 
     uv resolves its cache from HOME and git looks there for configuration, so
@@ -499,7 +545,9 @@ def test_the_owner_environment_points_home_at_the_owner(checkout):
     assert environment["LOGNAME"] == owner.pw_name
 
 
-def test_the_owner_environment_keeps_the_rest_of_the_environment(checkout, monkeypatch):
+def test_the_owner_environment_keeps_the_rest_of_the_environment(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Only the identity changes; WORKBENCH_* and PATH still have to arrive."""
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "somewhere")
 
@@ -509,13 +557,13 @@ def test_the_owner_environment_keeps_the_rest_of_the_environment(checkout, monke
     assert "PATH" in environment
 
 
-def test_repo_owner_is_the_account_owning_the_checkout(checkout):
+def test_repo_owner_is_the_account_owning_the_checkout(checkout: tuple[Path, Path]) -> None:
     work, _ = checkout
 
     assert repo_owner().pw_uid == work.stat().st_uid
 
 
-def test_commands_still_run_when_there_is_nothing_to_drop(checkout):
+def test_commands_still_run_when_there_is_nothing_to_drop(checkout: tuple[Path, Path]) -> None:
     """Unprivileged is the normal case for a developer running this by hand."""
     result = _run(["git", "rev-parse", "--abbrev-ref", "HEAD"], as_owner=True, timeout=30)
 
@@ -523,7 +571,7 @@ def test_commands_still_run_when_there_is_nothing_to_drop(checkout):
     assert result.stdout.strip() == "main"
 
 
-def test_the_not_reported_exit_code_agrees_across_the_two_files():
+def test_the_not_reported_exit_code_agrees_across_the_two_files() -> None:
     """deploy.py reads an exit code that staging_acceptance.py defines.
 
     Nothing imports one from the other — the script is not a package — so this
@@ -541,13 +589,15 @@ def test_the_not_reported_exit_code_agrees_across_the_two_files():
     assert module.EXIT_NOT_REPORTED == ACCEPTANCE_EXIT_NOT_REPORTED
 
 
-def test_production_never_runs_acceptance(checkout, monkeypatch):
+def test_production_never_runs_acceptance(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("WORKBENCH_RESTORE_FROM", raising=False)
     monkeypatch.delenv("WORKBENCH_INSTANCE", raising=False)
     calls: list[list[str]] = []
     monkeypatch.setattr(
         "workbench.deploy._run",
-        lambda argv, **_: calls.append(argv),  # pyright: ignore[reportArgumentType]
+        lambda argv, **_: calls.append(argv),
     )
 
     run_acceptance()
@@ -555,7 +605,9 @@ def test_production_never_runs_acceptance(checkout, monkeypatch):
     assert calls == []
 
 
-def test_an_instance_refuses_to_restore_over_itself(checkout, tmp_path, monkeypatch):
+def test_an_instance_refuses_to_restore_over_itself(
+    checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Misconfiguring production this way would wipe it on every deploy."""
     source = tmp_path / "prod" / "workbench.db"
     make_database(source)
@@ -581,7 +633,7 @@ def test_an_instance_refuses_to_restore_over_itself(checkout, tmp_path, monkeypa
 
 
 @pytest.fixture
-def staging(checkout, tmp_path, monkeypatch):
+def staging(checkout: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An instance that restores a snapshot, which is what makes it disposable."""
     work, _ = checkout
     source = tmp_path / "prod" / "workbench.db"
@@ -595,25 +647,31 @@ def staging(checkout, tmp_path, monkeypatch):
     return work
 
 
-def test_a_revision_nobody_has_reported_on_is_outstanding(staging):
+def test_a_revision_nobody_has_reported_on_is_outstanding(staging: Path) -> None:
     assert acceptance_is_outstanding()
 
 
-def test_a_revision_already_reported_on_is_not(staging, monkeypatch):
+def test_a_revision_already_reported_on_is_not(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "abc1234")
     record_acceptance_reported("abc1234")
 
     assert not acceptance_is_outstanding()
 
 
-def test_a_new_revision_makes_it_outstanding_again(staging, monkeypatch):
+def test_a_new_revision_makes_it_outstanding_again(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     record_acceptance_reported("abc1234")
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "def5678")
 
     assert acceptance_is_outstanding()
 
 
-def test_production_is_never_outstanding(checkout, monkeypatch):
+def test_production_is_never_outstanding(
+    checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Acceptance mutates data as it goes, so it may only ever run where losing
     that data is fine. Nothing about this marker changes which places those are."""
     monkeypatch.delenv("WORKBENCH_RESTORE_FROM", raising=False)
@@ -621,7 +679,9 @@ def test_production_is_never_outstanding(checkout, monkeypatch):
     assert not acceptance_is_outstanding()
 
 
-def test_a_verdict_that_never_reached_github_is_retried(staging, monkeypatch):
+def test_a_verdict_that_never_reached_github_is_retried(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The one outcome worth retrying: the checks ran and the answer exists, it
     just did not arrive. A restored token then fixes it with no other action —
     whereas recording it would strand the commit exactly as the bug did."""
@@ -636,7 +696,9 @@ def test_a_verdict_that_never_reached_github_is_retried(staging, monkeypatch):
 
 
 @pytest.mark.parametrize("verdict", [0, 1])
-def test_a_verdict_that_arrived_is_not_repeated(staging, monkeypatch, verdict):
+def test_a_verdict_that_arrived_is_not_repeated(
+    staging: Path, monkeypatch: pytest.MonkeyPatch, verdict: int
+) -> None:
     """Red counts as reported. Re-running a failing acceptance every five
     minutes would post the same red status forever and burn a rate-limit window
     doing it — the commit is blocked either way, which is the point."""
@@ -650,7 +712,9 @@ def test_a_verdict_that_arrived_is_not_repeated(staging, monkeypatch, verdict):
     assert not acceptance_is_outstanding()
 
 
-def test_an_unrecordable_marker_does_not_break_the_deploy(staging, monkeypatch):
+def test_an_unrecordable_marker_does_not_break_the_deploy(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Failing to record costs a repeated acceptance run, which is wasteful
     rather than wrong — and a deploy must not die on it."""
     monkeypatch.setattr(
@@ -661,7 +725,9 @@ def test_an_unrecordable_marker_does_not_break_the_deploy(staging, monkeypatch):
     record_acceptance_reported("abc1234")
 
 
-def test_a_tick_after_a_failed_deploy_still_reports(staging, monkeypatch):
+def test_a_tick_after_a_failed_deploy_still_reports(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The whole bug, end to end.
 
     The checkout is already at the new revision — a previous deploy pulled it
@@ -681,7 +747,9 @@ def test_a_tick_after_a_failed_deploy_still_reports(staging, monkeypatch):
     assert ran == ["acceptance"]
 
 
-def test_an_idle_tick_does_not_re_run_acceptance(staging, monkeypatch):
+def test_an_idle_tick_does_not_re_run_acceptance(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The common case is a machine with nothing to do, every five minutes,
     forever. Acceptance drives the app and rewrites the database — running it
     on every idle tick would be far worse than the bug it fixes."""
@@ -709,28 +777,32 @@ def test_an_idle_tick_does_not_re_run_acceptance(staging, monkeypatch):
 
 
 @pytest.fixture
-def deployable(checkout, monkeypatch):
+def deployable(checkout: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> Path:
     work, _ = checkout
     monkeypatch.setenv("WORKBENCH_DB", str(work / "data" / "workbench.db"))
     (work / "data").mkdir(parents=True, exist_ok=True)
     return work
 
 
-def test_a_service_started_into_an_older_revision_is_stale(deployable, monkeypatch):
+def test_a_service_started_into_an_older_revision_is_stale(
+    deployable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     record_serving("aaaaaaa")
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "bbbbbbb")
 
     assert service_is_stale()
 
 
-def test_a_service_on_the_current_revision_is_not(deployable, monkeypatch):
+def test_a_service_on_the_current_revision_is_not(
+    deployable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "bbbbbbb")
     record_serving("bbbbbbb")
 
     assert not service_is_stale()
 
 
-def test_a_machine_that_has_never_recorded_is_not_stale(deployable):
+def test_a_machine_that_has_never_recorded_is_not_stale(deployable: Path) -> None:
     """Deliberate, and the opposite choice is worse. Treating an absent marker
     as stale would restart the service every five minutes forever on a machine
     where the marker cannot be written — a worse failure than the one this
@@ -738,7 +810,7 @@ def test_a_machine_that_has_never_recorded_is_not_stale(deployable):
     assert not service_is_stale()
 
 
-def test_an_idle_tick_seeds_the_marker(deployable, monkeypatch):
+def test_an_idle_tick_seeds_the_marker(deployable: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Seeding matters as much as restarting: the marker only tells stale from
     current once it exists, and the deploy that would have created it is
     exactly the one that crashed."""
@@ -749,7 +821,9 @@ def test_an_idle_tick_seeds_the_marker(deployable, monkeypatch):
     assert (deployable / "data" / "serving-revision").read_text().strip() == "bbbbbbb"
 
 
-def test_a_stale_service_is_restarted_on_an_idle_tick(deployable, monkeypatch):
+def test_a_stale_service_is_restarted_on_an_idle_tick(
+    deployable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The bug, end to end. Nothing was pulled this tick — the previous deploy
     pulled it and then died — so only the marker can reveal it."""
     record_serving("aaaaaaa")
@@ -764,7 +838,7 @@ def test_a_stale_service_is_restarted_on_an_idle_tick(deployable, monkeypatch):
     assert restarts == ["restart"]
 
 
-def test_a_current_service_is_left_alone(deployable, monkeypatch):
+def test_a_current_service_is_left_alone(deployable: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every five minutes, forever. Restarting a healthy service on an idle
     tick would be a far worse bug than the one being fixed."""
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "bbbbbbb")
@@ -779,7 +853,9 @@ def test_a_current_service_is_left_alone(deployable, monkeypatch):
     assert restarts == []
 
 
-def test_what_is_recorded_is_a_revision_that_answered(deployable, monkeypatch):
+def test_what_is_recorded_is_a_revision_that_answered(
+    deployable: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Recorded after the health check, not after the restart command returns.
     A service that was started and never came up is not one that is serving."""
     monkeypatch.setattr("workbench.deploy.current_revision", lambda: "bbbbbbb")
@@ -795,7 +871,7 @@ def test_what_is_recorded_is_a_revision_that_answered(deployable, monkeypatch):
     assert not (deployable / "data" / "serving-revision").exists()
 
 
-def test_a_deploy_generates_push_keys_that_are_missing(monkeypatch):
+def test_a_deploy_generates_push_keys_that_are_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """The third thing to arrive by deploy that only the installer used to
     create, after the units and the polkit rule — and it failed the same way
     both of those did: notifications reached production, the unit was
@@ -814,11 +890,13 @@ def test_a_deploy_generates_push_keys_that_are_missing(monkeypatch):
     assert called == [1]
 
 
-def test_a_deploy_survives_push_keys_it_cannot_generate(monkeypatch, caplog):
+def test_a_deploy_survives_push_keys_it_cannot_generate(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """A machine without them sends no notifications and is otherwise fine,
     which is not worth leaving a checkout half-deployed over."""
 
-    def explode(account):
+    def explode(account: str) -> Never:
         raise RuntimeError("no /etc/workbench")
 
     monkeypatch.setattr("workbench.install.systemd_is_running", lambda: True)
@@ -833,7 +911,7 @@ def test_a_deploy_survives_push_keys_it_cannot_generate(monkeypatch, caplog):
     assert "no /etc/workbench" in caplog.text
 
 
-def test_the_deployer_imports_every_workbench_module_before_it_pulls():
+def test_the_deployer_imports_every_workbench_module_before_it_pulls() -> None:
     # A function-level import loads the *new* module off disk beside an *old*
     # `workbench.config` already in sys.modules, and dies on a name only the new
     # config has. Happened twice: once through `install`, once through
@@ -854,7 +932,7 @@ def test_the_deployer_imports_every_workbench_module_before_it_pulls():
     assert not late, f"deploy.py imports workbench code inside a function: {late}"
 
 
-def test_a_gaming_node_deploy_converges_sunshine_settings(monkeypatch):
+def test_a_gaming_node_deploy_converges_sunshine_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """A hand-set `gamepad = x360` went unnoticed because only the installer
     ever wrote sunshine.conf."""
     calls = []
@@ -871,13 +949,15 @@ def test_a_gaming_node_deploy_converges_sunshine_settings(monkeypatch):
 
 
 class _Ran:
-    def __init__(self, returncode=0, stderr="", stdout=""):
+    def __init__(self, returncode: int = 0, stderr: str = "", stdout: str = "") -> None:
         self.returncode = returncode
         self.stderr = stderr
         self.stdout = stdout
 
 
-def _a_node_at(monkeypatch, tmp_path, revision):
+def _a_node_at(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, revision: str | None
+) -> list[list[str]]:
     monkeypatch.setattr(deploy_module, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(deploy_module, "ensure_data_dir", lambda: None)
     monkeypatch.setattr(deploy_module, "current_revision", lambda: revision)
@@ -886,7 +966,9 @@ def _a_node_at(monkeypatch, tmp_path, revision):
     return ran
 
 
-def test_a_node_listener_with_no_record_is_restarted_once(monkeypatch, tmp_path):
+def test_a_node_listener_with_no_record_is_restarted_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Every node that predates the marker is running the listener it loaded
     at boot, so absent means stale here."""
     ran = _a_node_at(monkeypatch, tmp_path, "9ad1122")
@@ -898,7 +980,9 @@ def test_a_node_listener_with_no_record_is_restarted_once(monkeypatch, tmp_path)
     assert len(ran) == 1
 
 
-def test_a_node_listener_is_restarted_when_the_code_moves(monkeypatch, tmp_path):
+def test_a_node_listener_is_restarted_when_the_code_moves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     (tmp_path / deploy_module.NODE_LISTENER_MARKER).write_text("506d867\n")
     ran = _a_node_at(monkeypatch, tmp_path, "9ad1122")
 
@@ -907,7 +991,9 @@ def test_a_node_listener_is_restarted_when_the_code_moves(monkeypatch, tmp_path)
     assert len(ran) == 1
 
 
-def test_a_failed_listener_restart_is_retried_next_tick(monkeypatch, tmp_path):
+def test_a_failed_listener_restart_is_retried_next_tick(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     _a_node_at(monkeypatch, tmp_path, "9ad1122")
     monkeypatch.setattr(
         deploy_module, "_run", lambda argv, **k: _Ran(returncode=1, stderr="Access denied")
@@ -918,7 +1004,7 @@ def test_a_failed_listener_restart_is_retried_next_tick(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def real_remote_control_enable(monkeypatch):
+def real_remote_control_enable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         deploy_module, "converge_remote_control_enabled", _real_converge_remote_control_enabled
     )
@@ -927,7 +1013,7 @@ def real_remote_control_enable(monkeypatch):
 _real_converge_remote_control_enabled = deploy_module.converge_remote_control_enabled
 
 
-def test_a_head_deploy_makes_the_workspace_before_enabling(monkeypatch):
+def test_a_head_deploy_makes_the_workspace_before_enabling(monkeypatch: pytest.MonkeyPatch) -> None:
     """The first start a deploy caused failed at NAMESPACE, every two seconds,
     because only the installer ever created the session's directory."""
     calls: list[str] = []
@@ -949,8 +1035,8 @@ def test_a_head_deploy_makes_the_workspace_before_enabling(monkeypatch):
 
 
 def test_the_remote_control_session_is_enabled_once(
-    monkeypatch, tmp_path, real_remote_control_enable
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_remote_control_enable: None
+) -> None:
     """The timer delivered the unit and never enabled it, so it never ran."""
     ran = _a_node_at(monkeypatch, tmp_path, "9ad1122")
 
@@ -962,8 +1048,8 @@ def test_the_remote_control_session_is_enabled_once(
 
 
 def test_a_failed_remote_control_enable_is_retried_next_tick(
-    monkeypatch, tmp_path, real_remote_control_enable
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_remote_control_enable: None
+) -> None:
     _a_node_at(monkeypatch, tmp_path, "9ad1122")
     monkeypatch.setattr(
         deploy_module, "_run", lambda argv, **k: _Ran(returncode=1, stderr="Access denied")
@@ -976,13 +1062,13 @@ def test_a_failed_remote_control_enable_is_retried_next_tick(
 _real_revive_failed_remote_control = deploy_module.revive_failed_remote_control
 
 
-def _remote_control_showing(monkeypatch, shown: str) -> list[list[str]]:
+def _remote_control_showing(monkeypatch: pytest.MonkeyPatch, shown: str) -> list[list[str]]:
     monkeypatch.setattr(
         deploy_module, "revive_failed_remote_control", _real_revive_failed_remote_control
     )
     ran: list[list[str]] = []
 
-    def run(argv, **kwargs):
+    def run(argv: list[str], **kwargs: object) -> _Ran:
         ran.append(argv)
         return _Ran(stdout=shown if argv[1] == "show" else "")
 
@@ -990,7 +1076,7 @@ def _remote_control_showing(monkeypatch, shown: str) -> list[list[str]]:
     return ran
 
 
-def test_a_session_systemd_gave_up_on_is_started_again(monkeypatch):
+def test_a_session_systemd_gave_up_on_is_started_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """It hit the start limit on a missing directory and stayed down after
     the directory arrived."""
     ran = _remote_control_showing(monkeypatch, "ActiveState=failed\nUnitFileState=enabled\n")
@@ -1010,7 +1096,9 @@ def test_a_session_systemd_gave_up_on_is_started_again(monkeypatch):
         "ActiveState=active\nUnitFileState=enabled\n",
     ],
 )
-def test_a_session_someone_stopped_or_disabled_is_left_alone(monkeypatch, shown):
+def test_a_session_someone_stopped_or_disabled_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch, shown: str
+) -> None:
     ran = _remote_control_showing(monkeypatch, shown)
 
     assert deploy_module.revive_failed_remote_control() is False

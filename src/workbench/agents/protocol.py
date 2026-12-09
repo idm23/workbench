@@ -16,9 +16,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from workbench.database.models import RunEventKind, RunPhase
+from workbench.jsontypes import JsonObject
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ class AgentEvent:
     """
 
     kind: RunEventKind
-    payload: dict[str, Any] = field(default_factory=dict)
+    payload: JsonObject = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

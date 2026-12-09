@@ -49,7 +49,7 @@ def imported_top_level_modules(source: Path) -> set[str]:
     return modules
 
 
-def test_only_the_adapter_imports_an_agent_sdk():
+def test_only_the_adapter_imports_an_agent_sdk() -> None:
     root = package_root()
     offenders = {
         path.relative_to(root).as_posix(): sorted(
@@ -67,18 +67,18 @@ def test_only_the_adapter_imports_an_agent_sdk():
     )
 
 
-def test_the_adapter_exists_and_does_import_one():
+def test_the_adapter_exists_and_does_import_one() -> None:
     """Otherwise the test above passes vacuously after a rename."""
     assert VENDOR_PACKAGES & imported_top_level_modules(package_root() / ADAPTER)
 
 
-def test_importing_the_package_does_not_import_an_sdk():
+def test_importing_the_package_does_not_import_an_sdk() -> None:
     """The web process resolves backend names constantly and must stay light."""
     assert not VENDOR_PACKAGES & imported_top_level_modules(package_root() / "agents/__init__.py")
     assert not VENDOR_PACKAGES & imported_top_level_modules(package_root() / "agents/registry.py")
 
 
-def test_the_web_app_does_not_drag_an_sdk_into_its_process():
+def test_the_web_app_does_not_drag_an_sdk_into_its_process() -> None:
     """The static checks above cannot see this one.
 
     A module importing `workbench.agents.claude` — rather than the SDK itself —
@@ -106,7 +106,7 @@ def test_the_web_app_does_not_drag_an_sdk_into_its_process():
     )
 
 
-def test_serving_a_page_does_not_drag_an_sdk_into_the_process(tmp_path):
+def test_serving_a_page_does_not_drag_an_sdk_into_the_process(tmp_path: Path) -> None:
     """The hole the import-time probe above cannot see.
 
     A lazy import inside a *route* never fires while `workbench.app` is merely

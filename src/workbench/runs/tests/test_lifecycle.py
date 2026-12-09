@@ -12,9 +12,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy.orm import Session
 
 from workbench.config import run_unit_name
-from workbench.database.models import Run, RunEvent, RunPhase, RunStatus
+from workbench.database.models import Run, RunEvent, RunPhase, RunStatus, Task
 from workbench.runs import lifecycle
 from workbench.runs.executors import (
     Started,
@@ -48,7 +49,7 @@ class FakeExecutor:
     started: list[int] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
 
-    def start(self, run_id: int):
+    def start(self, run_id: int) -> StartRefused | Started:
         if self.refuses:
             return StartRefused(self.refuses)
         self.started.append(run_id)
@@ -63,18 +64,18 @@ class FakeExecutor:
 
 
 @pytest.fixture
-def executor(monkeypatch):
+def executor(monkeypatch: pytest.MonkeyPatch) -> FakeExecutor:
     fake = FakeExecutor()
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: fake)
     return fake
 
 
 @pytest.fixture(autouse=True)
-def generous_cap(monkeypatch):
+def generous_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "2")
 
 
-def age(db, run: Run, seconds: int) -> Run:
+def age(db: Session, run: Run, seconds: int) -> Run:
     """Backdate a run so reaping is willing to judge it."""
     run.created_at = datetime.now(UTC) - timedelta(seconds=seconds)
     db.commit()
@@ -84,7 +85,9 @@ def age(db, run: Run, seconds: int) -> Run:
 # --- Starting --------------------------------------------------------------
 
 
-def test_starting_a_run_records_how_it_was_started(db, task, executor):
+def test_starting_a_run_records_how_it_was_started(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     run = start_run(db, task, RunPhase.PLAN)
 
     assert isinstance(run, Run)
@@ -93,7 +96,7 @@ def test_starting_a_run_records_how_it_was_started(db, task, executor):
     assert executor.started == [run.id]
 
 
-def test_starting_a_run_with_login(db, task, executor):
+def test_starting_a_run_with_login(db: Session, task: Task, executor: FakeExecutor) -> None:
     run = start_run(db, task, RunPhase.EXECUTE, login="ian@example.com")
 
     assert isinstance(run, Run)
@@ -101,13 +104,15 @@ def test_starting_a_run_with_login(db, task, executor):
     assert executor.started == [run.id]
 
 
-def test_no_allowed_list_means_any_agent(db, task, executor):
+def test_no_allowed_list_means_any_agent(db: Session, task: Task, executor: FakeExecutor) -> None:
     run = start_run(db, task, RunPhase.EXECUTE, backend="fake")
 
     assert isinstance(run, Run)
 
 
-def test_a_disallowed_agent_is_refused_and_says_who_is_allowed(db, task, executor):
+def test_a_disallowed_agent_is_refused_and_says_who_is_allowed(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     task.project.allowed_agents = ["claude:ian@example.com"]
     db.commit()
 
@@ -117,7 +122,9 @@ def test_a_disallowed_agent_is_refused_and_says_who_is_allowed(db, task, executo
     assert "claude:ian@example.com" in result.message
 
 
-def test_a_named_login_must_be_named_in_the_list(db, task, executor):
+def test_a_named_login_must_be_named_in_the_list(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     task.project.allowed_agents = ["fake:x"]
     db.commit()
 
@@ -125,7 +132,9 @@ def test_a_named_login_must_be_named_in_the_list(db, task, executor):
     assert isinstance(allowed, Run)
 
 
-def test_the_default_login_is_not_covered_by_a_bare_backend_entry(db, task, executor):
+def test_the_default_login_is_not_covered_by_a_bare_backend_entry(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     task.project.allowed_agents = ["fake"]
     db.commit()
 
@@ -133,7 +142,9 @@ def test_the_default_login_is_not_covered_by_a_bare_backend_entry(db, task, exec
     assert isinstance(refused, NotStarted)
 
 
-def test_the_handle_is_recorded_before_the_job_is_asked_to_run(db, task, monkeypatch):
+def test_the_handle_is_recorded_before_the_job_is_asked_to_run(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Otherwise a crash in between leaves something running and unreachable.
 
     Checked against the systemd executor specifically, because it is the one
@@ -144,8 +155,10 @@ def test_the_handle_is_recorded_before_the_job_is_asked_to_run(db, task, monkeyp
     seen: list[str | None] = []
 
     class WatchfulSystemd(SystemdUnitExecutor):
-        def start(self, run_id: int):
-            seen.append(db.get(Run, run_id).handle)
+        def start(self, run_id: int) -> Started:
+            launched = db.get(Run, run_id)
+            assert launched is not None
+            seen.append(launched.handle)
             return Started(run_unit_name(run_id))
 
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: WatchfulSystemd())
@@ -157,7 +170,9 @@ def test_the_handle_is_recorded_before_the_job_is_asked_to_run(db, task, monkeyp
     assert run.executor == "systemd-unit"
 
 
-def test_the_run_takes_the_projects_backend(db, task, executor):
+def test_the_run_takes_the_projects_backend(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     task.project.agent_backend = "something-else"
     db.commit()
 
@@ -167,7 +182,9 @@ def test_the_run_takes_the_projects_backend(db, task, executor):
     assert run.backend == "something-else"
 
 
-def test_the_queue_transition_is_in_the_log(db, task, executor):
+def test_the_queue_transition_is_in_the_log(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     run = start_run(db, task, RunPhase.PLAN)
 
     assert isinstance(run, Run)
@@ -178,7 +195,9 @@ def test_the_queue_transition_is_in_the_log(db, task, executor):
 # --- Choosing an agent ------------------------------------------------------
 
 
-def test_agent_choices_are_every_backend_plus_named_claude_logins(monkeypatch, task):
+def test_agent_choices_are_every_backend_plus_named_claude_logins(
+    monkeypatch: pytest.MonkeyPatch, task: Task
+) -> None:
     """With no allowed list, the universe is everything `agent_allowed` would
     accept: every backend at its default login, plus a named Claude login for
     each one signed in on this machine."""
@@ -190,7 +209,7 @@ def test_agent_choices_are_every_backend_plus_named_claude_logins(monkeypatch, t
     assert agent_choices(task.project) == ["claude", "local", "claude:ian@example.com"]
 
 
-def test_agent_choices_with_no_named_logins(monkeypatch, task):
+def test_agent_choices_with_no_named_logins(monkeypatch: pytest.MonkeyPatch, task: Task) -> None:
     from workbench.runs import lifecycle
 
     monkeypatch.setattr(lifecycle, "available_backends", lambda: ("claude", "local"))
@@ -199,7 +218,9 @@ def test_agent_choices_with_no_named_logins(monkeypatch, task):
     assert agent_choices(task.project) == ["claude", "local"]
 
 
-def test_agent_choices_are_the_allowed_list_when_one_exists(monkeypatch, task):
+def test_agent_choices_are_the_allowed_list_when_one_exists(
+    monkeypatch: pytest.MonkeyPatch, task: Task
+) -> None:
     """The allowed list wins outright — a project restricted to one named
     login must never also offer every other backend and login on the
     machine, which is why this does not merge with the default universe."""
@@ -212,22 +233,24 @@ def test_agent_choices_are_the_allowed_list_when_one_exists(monkeypatch, task):
     assert agent_choices(task.project) == ["claude:ian@example.com"]
 
 
-def test_agent_label_for_the_default_claude_login():
+def test_agent_label_for_the_default_claude_login() -> None:
     assert agent_label("claude") == "Claude (default login)"
 
 
-def test_agent_label_for_a_named_claude_login():
+def test_agent_label_for_a_named_claude_login() -> None:
     assert agent_label("claude:ian@example.com") == "Claude [ian@example.com]"
 
 
-def test_agent_label_for_any_other_backend_is_its_own_name():
+def test_agent_label_for_any_other_backend_is_its_own_name() -> None:
     assert agent_label("local") == "local"
 
 
 # --- Starting a conversation -------------------------------------------------
 
 
-def test_starting_a_conversation_records_how_it_was_started(db, task, executor):
+def test_starting_a_conversation_records_how_it_was_started(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     run = start_conversation(db, task.project)
 
     assert isinstance(run, Run)
@@ -238,7 +261,9 @@ def test_starting_a_conversation_records_how_it_was_started(db, task, executor):
     assert executor.started == [run.id]
 
 
-def test_a_second_conversation_reports_the_first_rather_than_duplicating(db, task, executor):
+def test_a_second_conversation_reports_the_first_rather_than_duplicating(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     """Clicking the project again should resume it, not start a rival one."""
     first = start_conversation(db, task.project)
     assert isinstance(first, Run)
@@ -250,7 +275,9 @@ def test_a_second_conversation_reports_the_first_rather_than_duplicating(db, tas
     assert executor.started == [first.id]
 
 
-def test_a_conversation_takes_the_projects_backend(db, task, executor):
+def test_a_conversation_takes_the_projects_backend(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     task.project.agent_backend = "something-else"
     db.commit()
 
@@ -260,7 +287,9 @@ def test_a_conversation_takes_the_projects_backend(db, task, executor):
     assert run.backend == "something-else"
 
 
-def test_a_project_conversation_holds_no_task_slot(db, task, executor, monkeypatch):
+def test_a_project_conversation_holds_no_task_slot(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The chat beside the tree has a slot of its own. Talking must not stop
     a task starting."""
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "1")
@@ -272,14 +301,18 @@ def test_a_project_conversation_holds_no_task_slot(db, task, executor, monkeypat
     assert isinstance(result, Run)
 
 
-def test_a_full_cap_does_not_keep_the_chat_waiting(db, task, executor, monkeypatch):
+def test_a_full_cap_does_not_keep_the_chat_waiting(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "1")
     assert isinstance(start_run(db, task, RunPhase.PLAN), Run)
 
     assert isinstance(start_conversation(db, task.project), Run)
 
 
-def test_the_cap_defaults_to_five(db, task, executor, monkeypatch):
+def test_the_cap_defaults_to_five(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("WORKBENCH_MAX_CONCURRENT_RUNS", raising=False)
     others = [_a_task(db, task, f"other {n}") for n in range(6)]
 
@@ -292,7 +325,9 @@ def test_the_cap_defaults_to_five(db, task, executor, monkeypatch):
 # --- The concurrency cap ---------------------------------------------------
 
 
-def test_the_cap_refuses_the_third_run(db, task, executor, monkeypatch):
+def test_the_cap_refuses_the_third_run(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Three taps on a phone should not start three agents."""
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "2")
     other = [_a_task(db, task, f"other {n}") for n in range(3)]
@@ -307,7 +342,9 @@ def test_the_cap_refuses_the_third_run(db, task, executor, monkeypatch):
     assert "limit is 2" in third.message
 
 
-def test_the_cap_can_be_lifted(db, task, executor, monkeypatch):
+def test_the_cap_can_be_lifted(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "0")
     others = [_a_task(db, task, f"other {n}") for n in range(3)]
 
@@ -316,7 +353,9 @@ def test_the_cap_can_be_lifted(db, task, executor, monkeypatch):
     assert all(isinstance(r, Run) for r in results)
 
 
-def test_a_finished_run_frees_its_slot(db, task, executor, monkeypatch):
+def test_a_finished_run_frees_its_slot(
+    db: Session, task: Task, executor: FakeExecutor, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "1")
     first_task = _a_task(db, task, "first")
     second_task = _a_task(db, task, "second")
@@ -328,7 +367,9 @@ def test_a_finished_run_frees_its_slot(db, task, executor, monkeypatch):
     assert isinstance(start_run(db, second_task, RunPhase.PLAN), Run)
 
 
-def test_one_task_cannot_be_worked_twice_at_once(db, task, executor):
+def test_one_task_cannot_be_worked_twice_at_once(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     """One task, one worktree — two agents in it would overwrite each other."""
     first = start_run(db, task, RunPhase.PLAN)
     assert isinstance(first, Run)
@@ -342,7 +383,9 @@ def test_one_task_cannot_be_worked_twice_at_once(db, task, executor):
 # --- When the executor refuses ---------------------------------------------
 
 
-def test_a_refused_start_leaves_a_failed_run_saying_why(db, task, monkeypatch):
+def test_a_refused_start_leaves_a_failed_run_saying_why(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The only trace of a polkit rule that never got installed."""
     monkeypatch.setattr(
         lifecycle,
@@ -359,7 +402,9 @@ def test_a_refused_start_leaves_a_failed_run_saying_why(db, task, monkeypatch):
     assert "access denied" in (run.error or "")
 
 
-def test_an_unknown_executor_fails_the_run_rather_than_the_request(db, task, monkeypatch):
+def test_an_unknown_executor_fails_the_run_rather_than_the_request(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         lifecycle, "get_executor", lambda _name=None: UnknownExecutor("gpu-node", ("systemd-unit",))
     )
@@ -370,7 +415,9 @@ def test_an_unknown_executor_fails_the_run_rather_than_the_request(db, task, mon
     assert "gpu-node" in result.message
 
 
-def test_a_refused_start_does_not_hold_a_slot(db, task, monkeypatch):
+def test_a_refused_start_does_not_hold_a_slot(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "1")
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: FakeExecutor(refuses="nope"))
     first = _a_task(db, task, "first")
@@ -384,7 +431,9 @@ def test_a_refused_start_does_not_hold_a_slot(db, task, monkeypatch):
 # --- Cancelling ------------------------------------------------------------
 
 
-def test_cancelling_asks_the_executor_to_stop(db, task, executor):
+def test_cancelling_asks_the_executor_to_stop(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     run = start_run(db, task, RunPhase.PLAN)
     assert isinstance(run, Run)
 
@@ -393,7 +442,9 @@ def test_cancelling_asks_the_executor_to_stop(db, task, executor):
     assert executor.cancelled == ["fake-1"]
 
 
-def test_cancelling_does_not_write_the_outcome_itself(db, task, executor):
+def test_cancelling_does_not_write_the_outcome_itself(
+    db: Session, task: Task, executor: FakeExecutor
+) -> None:
     """The runner records `cancelled` when the signal arrives, having seen more."""
     run = start_run(db, task, RunPhase.PLAN)
     assert isinstance(run, Run)
@@ -403,7 +454,7 @@ def test_cancelling_does_not_write_the_outcome_itself(db, task, executor):
     assert run.status is not RunStatus.CANCELLED
 
 
-def test_a_run_that_never_started_is_cancelled_directly(db, task):
+def test_a_run_that_never_started_is_cancelled_directly(db: Session, task: Task) -> None:
     """Nothing to be polite to, so the row is written here."""
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
 
@@ -413,7 +464,9 @@ def test_a_run_that_never_started_is_cancelled_directly(db, task):
     assert result.status is RunStatus.CANCELLED
 
 
-def test_cancelling_something_already_gone_records_it(db, task, monkeypatch):
+def test_cancelling_something_already_gone_records_it(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: FakeExecutor(alive=False))
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     record_launch(db, run, "fake", "fake-1")
@@ -424,7 +477,7 @@ def test_cancelling_something_already_gone_records_it(db, task, monkeypatch):
     assert result.status is RunStatus.CANCELLED
 
 
-def test_a_finished_run_cannot_be_cancelled(db, task):
+def test_a_finished_run_cannot_be_cancelled(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     finish_run(db, run, RunStatus.SUCCEEDED)
 
@@ -434,7 +487,9 @@ def test_a_finished_run_cannot_be_cancelled(db, task):
 # --- Reaping ---------------------------------------------------------------
 
 
-def test_a_run_whose_job_is_gone_is_failed(db, task, monkeypatch):
+def test_a_run_whose_job_is_gone_is_failed(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: FakeExecutor(alive=False))
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     record_launch(db, run, "fake", "fake-1")
@@ -447,7 +502,7 @@ def test_a_run_whose_job_is_gone_is_failed(db, task, monkeypatch):
     assert "without recording an outcome" in (run.error or "")
 
 
-def test_a_live_run_is_left_alone(db, task, executor):
+def test_a_live_run_is_left_alone(db: Session, task: Task, executor: FakeExecutor) -> None:
     run = start_run(db, task, RunPhase.PLAN)
     assert isinstance(run, Run)
     age(db, run, 120)
@@ -456,7 +511,9 @@ def test_a_live_run_is_left_alone(db, task, executor):
     assert run.status is not RunStatus.FAILED
 
 
-def test_a_run_younger_than_the_grace_period_is_not_judged(db, task, monkeypatch):
+def test_a_run_younger_than_the_grace_period_is_not_judged(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`start --no-block` returns before the unit exists; reaping then would kill it."""
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: FakeExecutor(alive=False))
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
@@ -466,7 +523,9 @@ def test_a_run_younger_than_the_grace_period_is_not_judged(db, task, monkeypatch
     assert run.status is RunStatus.QUEUED
 
 
-def test_reaping_frees_the_slot_it_was_holding(db, task, monkeypatch):
+def test_reaping_frees_the_slot_it_was_holding(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Otherwise a killed run locks the machine out of starting any more."""
     monkeypatch.setenv("WORKBENCH_MAX_CONCURRENT_RUNS", "1")
     dead = create_run(db, task, RunPhase.PLAN, backend="fake")
@@ -481,7 +540,9 @@ def test_reaping_frees_the_slot_it_was_holding(db, task, monkeypatch):
     assert dead.status is RunStatus.FAILED
 
 
-def test_a_run_with_no_handle_is_not_reaped(db, task, monkeypatch):
+def test_a_run_with_no_handle_is_not_reaped(
+    db: Session, task: Task, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """It never started, so there is nothing to have died."""
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: FakeExecutor(alive=False))
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
@@ -490,7 +551,7 @@ def test_a_run_with_no_handle_is_not_reaped(db, task, monkeypatch):
     assert reap(db) == []
 
 
-def _a_task(db, sibling, title: str):
+def _a_task(db: Session, sibling: Task, title: str) -> Task:
     from workbench.database.models import Task
 
     task = Task(project_id=sibling.project_id, title=title)
@@ -502,7 +563,9 @@ def _a_task(db, sibling, title: str):
 # --- Continuing a finished run with a seed message --------------------------
 
 
-def test_continuing_with_a_message_stores_it_as_the_seed(db, run, executor):
+def test_continuing_with_a_message_stores_it_as_the_seed(
+    db: Session, run: Run, executor: FakeExecutor
+) -> None:
     run.status = RunStatus.SUCCEEDED
     run.resume_token = "session-abc"
     db.commit()
@@ -514,7 +577,9 @@ def test_continuing_with_a_message_stores_it_as_the_seed(db, run, executor):
     assert result.phase is RunPhase.CONVERSATION
 
 
-def test_continuing_with_no_message_leaves_the_seed_unset(db, run, executor):
+def test_continuing_with_no_message_leaves_the_seed_unset(
+    db: Session, run: Run, executor: FakeExecutor
+) -> None:
     """The bare-click path that already existed must not change."""
     run.status = RunStatus.SUCCEEDED
     run.resume_token = "session-abc"
@@ -526,7 +591,9 @@ def test_continuing_with_no_message_leaves_the_seed_unset(db, run, executor):
     assert result.seed_message is None
 
 
-def test_continuing_carries_the_sources_login(db, run, executor):
+def test_continuing_carries_the_sources_login(
+    db: Session, run: Run, executor: FakeExecutor
+) -> None:
     """A Claude session opened under a named login lives in that login's own
     config directory, so a continuation running as anything else — including
     the default — would find no session at all."""
@@ -542,7 +609,9 @@ def test_continuing_carries_the_sources_login(db, run, executor):
     assert result.backend == run.backend
 
 
-def test_a_plan_awaiting_review_can_be_discussed(db, run, executor):
+def test_a_plan_awaiting_review_can_be_discussed(
+    db: Session, run: Run, executor: FakeExecutor
+) -> None:
     """The case the button is actually for, and the one that refused. A plan a
     person has read and disagrees with is paused, not finished — asking
     `is_terminal` here made the most useful case answer "that run has not
@@ -557,7 +626,9 @@ def test_a_plan_awaiting_review_can_be_discussed(db, run, executor):
     assert result.seed_message == "I disagree with step 2"
 
 
-def test_a_run_still_going_still_cannot_be_discussed(db, run, executor):
+def test_a_run_still_going_still_cannot_be_discussed(
+    db: Session, run: Run, executor: FakeExecutor
+) -> None:
     """Widened, not opened: there is nothing to reopen mid-run."""
     run.status = RunStatus.RUNNING
     run.resume_token = "session-abc"

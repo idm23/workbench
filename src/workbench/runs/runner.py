@@ -23,7 +23,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -84,6 +84,7 @@ from workbench.git.worktrees import (
     sync_worktree,
     uncommitted_diffstat,
 )
+from workbench.jsontypes import JsonObject
 from workbench.nodes import Endpoint, inference_endpoint, known_nodes
 from workbench.runs.lifecycle import agent_choice, agent_label, parse_agent_choice, start_run
 from workbench.runs.store import append_event, fetch_new_inputs, finish_run, mark_running
@@ -334,7 +335,7 @@ def _model_for(run: Run, node: Endpoint | None) -> str | None:
     return local_model_override() or (node.model if node else None)
 
 
-def _bring_forward(worktree: Path, checkout: Path, task: Task) -> dict[str, str]:
+def _bring_forward(worktree: Path, checkout: Path, task: Task) -> JsonObject:
     """Fast-forward an existing worktree onto its origin, and say what happened.
 
     The second and every later run on a task used to skip this entirely.
@@ -433,7 +434,7 @@ def prepare(db: Session, run: Run) -> Prepared | NotPrepared:
     db.commit()
 
     if project.setup_command:
-        notice = {"text": "Running the project setup command."}
+        notice: JsonObject = {"text": "Running the project setup command."}
         append_event(db, run.id, RunEventKind.NOTICE, notice)
         setup = run_setup_command(worktree.path, project.setup_command)
         if isinstance(setup, GitFailed):
@@ -716,7 +717,7 @@ def _notice(db: Session, run: Run, text: str) -> None:
     append_event(db, run.id, RunEventKind.NOTICE, {"text": text})
 
 
-def _serialize_subtasks(proposals: list[SubtaskProposal] | None) -> dict | None:
+def _serialize_subtasks(proposals: Sequence[SubtaskProposal] | None) -> JsonObject | None:
     """A plan's proposed decomposition, in the shape the `proposed_subtasks`
     JSON column stores and the approve route later reads back."""
     if not proposals:
@@ -1130,7 +1131,7 @@ def execute(db: Session, run: Run) -> Run:
     return record(db, run, ending)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """Entry point. One argument: the id of a run row that already exists.
 
     Applying the agent environment here, once, is what makes the billing

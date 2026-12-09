@@ -23,6 +23,7 @@ import logging
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 
 from workbench.config import inference_base_url
 from workbench.install_node import _endpoint_answers, register_with_head
@@ -127,7 +128,7 @@ def stop() -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     configure_console_logging()
     parser = argparse.ArgumentParser(
         prog="python -m workbench.gaming",

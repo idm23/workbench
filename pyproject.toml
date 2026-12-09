@@ -101,6 +101,8 @@ select = [
     "SIM",     # simplifiable constructs
     "PTH",     # prefer pathlib over os.path
     "RUF",     # ruff's own checks
+    "ANN",     # every function annotated, never with Any
+    "PLW0603", # no global statement (nonlocal is checked in CI: ruff has no rule for it)
 ]
 
 [tool.ruff.lint.isort]
@@ -121,3 +123,5 @@ pythonVersion = "3.14"
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "standard"
+# A suppression comment must not silence the checker: fix the code instead.
+enableTypeIgnoreComments = false

@@ -19,6 +19,9 @@ that had simply never been pushed to GitHub, because every 422 was assumed to
 mean the same thing.
 """
 
+from dataclasses import dataclass, field
+from typing import Never
+
 import pytest
 
 from workbench.git import github
@@ -33,6 +36,7 @@ from workbench.git.github import (
     open_pull_request,
     parse_repo_reference,
 )
+from workbench.jsontypes import JsonValue
 
 
 @pytest.mark.parametrize(
@@ -50,11 +54,11 @@ from workbench.git.github import (
         "  idm23/workbench  ",
     ],
 )
-def test_accepted_forms_all_resolve_to_the_same_repo(raw):
+def test_accepted_forms_all_resolve_to_the_same_repo(raw: str) -> None:
     assert parse_repo_reference(raw) == RepoRef(owner="idm23", repo="workbench")
 
 
-def test_canonical_url_is_rebuilt_rather_than_echoed():
+def test_canonical_url_is_rebuilt_rather_than_echoed() -> None:
     """Storing the canonical form keeps duplicate detection working."""
     ref = parse_repo_reference("git@github.com:idm23/workbench.git")
 
@@ -76,18 +80,18 @@ def test_canonical_url_is_rebuilt_rather_than_echoed():
         "https://example.com/github.com/idm23/workbench",
     ],
 )
-def test_rejected_forms(raw):
+def test_rejected_forms(raw: str) -> None:
     assert isinstance(parse_repo_reference(raw), InvalidReference)
 
 
-def test_rejection_explains_what_was_expected():
+def test_rejection_explains_what_was_expected() -> None:
     result = parse_repo_reference("nonsense")
 
     assert isinstance(result, InvalidReference)
     assert "owner/repo" in result.message
 
 
-def test_empty_input_gets_its_own_message():
+def test_empty_input_gets_its_own_message() -> None:
     """A blank field is a different mistake from a malformed one."""
     result = parse_repo_reference("   ")
 
@@ -95,7 +99,7 @@ def test_empty_input_gets_its_own_message():
     assert result.message == "Enter a GitHub repository."
 
 
-def test_names_with_dots_and_hyphens_survive():
+def test_names_with_dots_and_hyphens_survive() -> None:
     assert parse_repo_reference("https://github.com/some-org/my.cool_repo-2") == RepoRef(
         owner="some-org", repo="my.cool_repo-2"
     )
@@ -112,26 +116,47 @@ def test_names_with_dots_and_hyphens_survive():
 class _Response:
     """Enough of an httpx response for these paths."""
 
-    def __init__(self, status_code: int, payload=None):
+    def __init__(self, status_code: int, payload: JsonValue = None) -> None:
         self.status_code = status_code
         self._payload = payload
 
-    def json(self):
+    def json(self) -> JsonValue:
         return self._payload
 
 
 REF = RepoRef(owner="idm23", repo="workbench")
 
 
-def _answers(monkeypatch, *, post=None, get=None):
-    seen: dict = {}
+@dataclass
+class _Sent:
+    """One request the code under test made, as httpx was asked for it."""
 
-    def fake_post(url, **kwargs):
-        seen["post"] = {"url": url, **kwargs}
+    url: str
+    json: dict[str, str] = field(default_factory=dict)
+    params: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+def _answers(
+    monkeypatch: pytest.MonkeyPatch, *, post: _Response | None = None, get: _Response | None = None
+) -> dict[str, _Sent]:
+    seen: dict[str, _Sent] = {}
+
+    def fake_post(
+        url: str, *, json: dict[str, str], headers: dict[str, str], timeout: float
+    ) -> _Response | None:
+        seen["post"] = _Sent(url, json=json, headers=headers)
         return post
 
-    def fake_get(url, **kwargs):
-        seen["get"] = {"url": url, **kwargs}
+    def fake_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        timeout: float,
+        params: dict[str, str] | None = None,
+        follow_redirects: bool = False,
+    ) -> _Response | None:
+        seen["get"] = _Sent(url, params=params or {}, headers=headers)
         return get
 
     monkeypatch.setattr(github.httpx, "post", fake_post)
@@ -139,7 +164,7 @@ def _answers(monkeypatch, *, post=None, get=None):
     return seen
 
 
-def _open(**overrides):
+def _open(**overrides: object) -> PullRequestOpened | PullRequestFailed:
     kwargs = {
         "head": "workbench/task-16",
         "base": "staging",
@@ -150,17 +175,19 @@ def _open(**overrides):
     return open_pull_request(REF, **{**kwargs, **overrides})
 
 
-def test_a_created_pull_request_reports_where_it_is(monkeypatch):
+def test_a_created_pull_request_reports_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _answers(monkeypatch, post=_Response(201, {"html_url": "https://gh/pr/7"}))
 
     result = _open()
 
     assert result == PullRequestOpened(url="https://gh/pr/7", created=True)
-    assert seen["post"]["json"]["base"] == "staging"
-    assert seen["post"]["headers"]["Authorization"] == "Bearer pat"
+    assert seen["post"].json["base"] == "staging"
+    assert seen["post"].headers["Authorization"] == "Bearer pat"
 
 
-def test_a_duplicate_returns_the_pull_request_that_already_exists(monkeypatch):
+def test_a_duplicate_returns_the_pull_request_that_already_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A second execute run on the same task pushes more commits to the same
     branch, and GitHub refuses a second pull request for it. That is the right
     outcome reached the long way round, not a failure."""
@@ -173,10 +200,12 @@ def test_a_duplicate_returns_the_pull_request_that_already_exists(monkeypatch):
     result = _open()
 
     assert result == PullRequestOpened(url="https://gh/pr/7", created=False)
-    assert seen["get"]["params"]["head"] == "idm23:workbench/task-16"
+    assert seen["get"].params["head"] == "idm23:workbench/task-16"
 
 
-def test_an_invalid_base_branch_is_reported_as_such_not_as_a_duplicate(monkeypatch):
+def test_an_invalid_base_branch_is_reported_as_such_not_as_a_duplicate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """GitHub's real shape for "this base branch does not exist": a bare
     field/code pair with no `message`, distinct from the duplicate case's
     prose. Conflating the two is the actual bug this pins — a subtask whose
@@ -202,7 +231,9 @@ def test_an_invalid_base_branch_is_reported_as_such_not_as_a_duplicate(monkeypat
     assert "get" not in seen  # never looks up an "existing" PR that isn't one
 
 
-def test_a_duplicate_named_only_in_an_error_entry_is_still_recognised(monkeypatch):
+def test_a_duplicate_named_only_in_an_error_entry_is_still_recognised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """GitHub's real shape for a duplicate: the top-level `message` is the
     generic "Validation Failed", and the actual "already exists" wording is
     nested in one of the `errors` entries instead."""
@@ -230,7 +261,9 @@ def test_a_duplicate_named_only_in_an_error_entry_is_still_recognised(monkeypatc
     assert "get" in seen
 
 
-def test_a_422_with_nothing_open_is_a_failure_not_a_silent_success(monkeypatch):
+def test_a_422_with_nothing_open_is_a_failure_not_a_silent_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A message that does say "already exists" is still trusted as a
     duplicate — but one with nothing actually open for it is a failure, not a
     silent success. Reporting that as success would leave a run claiming a
@@ -246,7 +279,9 @@ def test_a_422_with_nothing_open_is_a_failure_not_a_silent_success(monkeypatch):
     assert isinstance(result, PullRequestFailed)
 
 
-def test_a_refused_token_names_the_scope_rather_than_the_status(monkeypatch):
+def test_a_refused_token_names_the_scope_rather_than_the_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _answers(monkeypatch, post=_Response(403))
 
     result = _open()
@@ -255,8 +290,8 @@ def test_a_refused_token_names_the_scope_rather_than_the_status(monkeypatch):
     assert "WORKBENCH_GITHUB_TOKEN" in result.message
 
 
-def test_an_unreachable_github_is_reported_not_raised(monkeypatch):
-    def explode(*_args, **_kwargs):
+def test_an_unreachable_github_is_reported_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    def explode(*_args: object, **_kwargs: object) -> Never:
         raise github.httpx.ConnectError("no route to host")
 
     monkeypatch.setattr(github.httpx, "post", explode)
@@ -266,7 +301,9 @@ def test_an_unreachable_github_is_reported_not_raised(monkeypatch):
     assert isinstance(result, PullRequestFailed)
 
 
-def test_a_created_pull_request_without_a_url_is_not_reported_as_opened(monkeypatch):
+def test_a_created_pull_request_without_a_url_is_not_reported_as_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """GitHub said 201 and did not say where. Better to admit that than to
     record None as the run's pull request."""
     _answers(monkeypatch, post=_Response(201, {}))
@@ -282,24 +319,26 @@ def test_a_created_pull_request_without_a_url_is_not_reported_as_opened(monkeypa
 # a lookup that dropped the token would refuse every private project as a typo.
 
 
-def test_a_lookup_with_a_token_asks_as_that_token(monkeypatch):
+def test_a_lookup_with_a_token_asks_as_that_token(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _answers(monkeypatch, get=_Response(200, {"default_branch": "main"}))
 
     result = github.fetch_repo_metadata(REF, "github_pat_abc")
 
     assert isinstance(result, RepoMetadata)
-    assert seen["get"]["headers"]["Authorization"] == "Bearer github_pat_abc"
+    assert seen["get"].headers["Authorization"] == "Bearer github_pat_abc"
 
 
-def test_a_lookup_without_a_token_stays_anonymous(monkeypatch):
+def test_a_lookup_without_a_token_stays_anonymous(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _answers(monkeypatch, get=_Response(200, {}))
 
     github.fetch_repo_metadata(REF)
 
-    assert "Authorization" not in seen["get"]["headers"]
+    assert "Authorization" not in seen["get"].headers
 
 
-def test_an_anonymous_404_names_the_token_a_private_repository_needs(monkeypatch):
+def test_an_anonymous_404_names_the_token_a_private_repository_needs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _answers(monkeypatch, get=_Response(404))
 
     result = github.fetch_repo_metadata(REF)
@@ -309,7 +348,9 @@ def test_an_anonymous_404_names_the_token_a_private_repository_needs(monkeypatch
     assert "WORKBENCH_GITHUB_TOKEN" in result.message
 
 
-def test_a_refused_token_is_not_a_verdict_on_the_repository(monkeypatch):
+def test_a_refused_token_is_not_a_verdict_on_the_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A 401 is about the token. Calling it "not found" would refuse a project
     that exists, over a credential that has nothing to do with whether it does."""
     _answers(monkeypatch, get=_Response(401))

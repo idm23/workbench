@@ -14,7 +14,9 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -56,7 +58,7 @@ PROJECT_SESSION_NAME = "workbench-project-session"
 
 
 @pytest.fixture(autouse=True)
-def production_instance(monkeypatch):
+def production_instance(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default every test to the production instance.
 
     Without this the suite would inherit whatever WORKBENCH_INSTANCE the shell
@@ -86,7 +88,7 @@ def directives(unit: str) -> list[str]:
     ]
 
 
-def test_every_unit_is_rendered(rendered):
+def test_every_unit_is_rendered(rendered: Mapping[str, str]) -> None:
     assert set(rendered) == {
         f"{SERVICE_NAME}.service",
         f"{DEPLOY_NAME}.service",
@@ -98,7 +100,7 @@ def test_every_unit_is_rendered(rendered):
 
 
 @pytest.mark.parametrize("unit", UNIT_NAMES)
-def test_no_placeholder_survives(rendered, unit):
+def test_no_placeholder_survives(rendered: Mapping[str, str], unit: str) -> None:
     """An unsubstituted `__REPO__` would be a path systemd cannot resolve.
 
     Directives only. These templates carry comments naming the placeholders
@@ -111,7 +113,7 @@ def test_no_placeholder_survives(rendered, unit):
     assert leftover == []
 
 
-def test_no_placeholder_survives_in_the_render_templates():
+def test_no_placeholder_survives_in_the_render_templates() -> None:
     """`render.py`'s two templates are not among `units()` either — a gaming
     node's render surface is its own dispatch point, not a system unit every
     machine renders — so, same as the polkit rule, they sit outside the check
@@ -121,7 +123,7 @@ def test_no_placeholder_survives_in_the_render_templates():
         assert leftover == [], template
 
 
-def test_the_x11_unit_is_root_and_starts_at_boot():
+def test_the_x11_unit_is_root_and_starts_at_boot() -> None:
     """A system unit, not a user one, and root rather than the narrow default:
     found the hard way that opening the VT this needs is root-only on a
     machine with no setuid `Xorg.wrap` — a `systemd --user` unit can never be
@@ -135,7 +137,7 @@ def test_the_x11_unit_is_root_and_starts_at_boot():
     assert "User=" not in directives(rendered)
 
 
-def test_the_xorg_dummy_config_drives_the_real_gpu():
+def test_the_xorg_dummy_config_drives_the_real_gpu() -> None:
     """Deliberately not Xorg's own `dummy` driver, which would mean NvFBC has a
     software framebuffer to read from instead of the actual card."""
     rendered = render_unit("xorg-dummy.conf.template")
@@ -144,7 +146,7 @@ def test_the_xorg_dummy_config_drives_the_real_gpu():
     assert 'Driver "dummy"' not in rendered
 
 
-def test_no_placeholder_survives_in_the_polkit_rule():
+def test_no_placeholder_survives_in_the_polkit_rule() -> None:
     """The rule is rendered by the same function but is not one of `units()`,
     so it sat outside the check above — which is a bad place for it. An
     unsubstituted `__USER__` there is not a broken path, it is a rule granting
@@ -158,7 +160,9 @@ def test_no_placeholder_survives_in_the_polkit_rule():
 
 
 @pytest.mark.parametrize("as_instance", ["", "staging"])
-def test_the_polkit_rule_grants_the_account_the_unit_runs_as(monkeypatch, as_instance):
+def test_the_polkit_rule_grants_the_account_the_unit_runs_as(
+    monkeypatch: pytest.MonkeyPatch, as_instance: str
+) -> None:
     """The agreement three files have to reach without ever seeing each other.
 
     systemd reads `User=` from the unit; polkit matches `subject.user` against
@@ -178,7 +182,7 @@ def test_the_polkit_rule_grants_the_account_the_unit_runs_as(monkeypatch, as_ins
     assert granted.group(1) == runs_as.group(1)
 
 
-def test_the_polkit_rule_grants_only_this_instances_units(staging):
+def test_the_polkit_rule_grants_only_this_instances_units(staging: Mapping[str, str]) -> None:
     """Production and staging grant different unit patterns. A rule that
     matched the other instance's would let staging start production's runs."""
     monkeypatch_free_rule = render_unit("workbench-run.rules.template")
@@ -187,7 +191,7 @@ def test_the_polkit_rule_grants_only_this_instances_units(staging):
     assert "workbench-run@" not in monkeypatch_free_rule
 
 
-def test_a_run_can_read_the_token_that_opens_pull_requests():
+def test_a_run_can_read_the_token_that_opens_pull_requests() -> None:
     """The two halves of publishing use different credentials, and only one of
     them is a secret. Pushing rides the service account's deploy key, which the
     account simply has; opening the pull request needs WORKBENCH_GITHUB_TOKEN
@@ -204,7 +208,7 @@ def test_a_run_can_read_the_token_that_opens_pull_requests():
     assert "EnvironmentFile=-/etc/workbench/env" in directives(unit)
 
 
-def test_the_token_is_optional_rather_than_required():
+def test_the_token_is_optional_rather_than_required() -> None:
     """The leading `-`. A fresh install has no /etc/workbench/env at all, and a
     unit that demanded one would fail to start every run on a machine that is
     otherwise working — turning a missing pull request into a missing run.
@@ -214,7 +218,7 @@ def test_the_token_is_optional_rather_than_required():
             assert line.startswith("EnvironmentFile=-"), line
 
 
-def test_the_app_runs_unprivileged(rendered):
+def test_the_app_runs_unprivileged(rendered: Mapping[str, str]) -> None:
     """The whole security posture rests on this one line."""
     unit = rendered[f"{SERVICE_NAME}.service"]
 
@@ -222,17 +226,17 @@ def test_the_app_runs_unprivileged(rendered):
     assert any(line.startswith("User=") for line in unit.splitlines())
 
 
-def test_the_deployer_runs_as_root(rendered):
+def test_the_deployer_runs_as_root(rendered: Mapping[str, str]) -> None:
     """It restarts the service, which an unprivileged user cannot do."""
     assert "User=root" in rendered[f"{DEPLOY_NAME}.service"]
 
 
-def test_the_deployer_is_a_oneshot(rendered):
+def test_the_deployer_is_a_oneshot(rendered: Mapping[str, str]) -> None:
     """A long-running Type would make the timer refuse to fire it again."""
     assert "Type=oneshot" in rendered[f"{DEPLOY_NAME}.service"]
 
 
-def test_the_deployer_is_not_the_app(rendered):
+def test_the_deployer_is_not_the_app(rendered: Mapping[str, str]) -> None:
     """Separate units mean the restart lands on a different cgroup.
 
     If the deployer shared a unit with the app, restarting the app would kill
@@ -247,7 +251,7 @@ def test_the_deployer_is_not_the_app(rendered):
     assert "workbench.deploy" not in app
 
 
-def test_the_timer_repeats_and_catches_up(rendered):
+def test_the_timer_repeats_and_catches_up(rendered: Mapping[str, str]) -> None:
     """A calendar schedule, which repeats, and Persistent, which now works.
 
     `Persistent=` only applies to `OnCalendar=` timers. It was in this file
@@ -261,7 +265,7 @@ def test_the_timer_repeats_and_catches_up(rendered):
     assert "WantedBy=timers.target" in timer
 
 
-def test_the_timer_survives_being_restarted(rendered):
+def test_the_timer_survives_being_restarted(rendered: Mapping[str, str]) -> None:
     """The property the old assertion was blind to, having asserted the bug.
 
     A monotonic timer measures from an anchor — the boot, or the last time the
@@ -282,7 +286,7 @@ def test_the_timer_survives_being_restarted(rendered):
     assert any(line.startswith("OnCalendar=") for line in settings)
 
 
-def test_the_schedule_is_one_systemd_accepts(rendered):
+def test_the_schedule_is_one_systemd_accepts(rendered: Mapping[str, str]) -> None:
     """A calendar expression is a small language, and a typo in it does not
     fail loudly — it produces a timer that simply never fires."""
     schedule = next(
@@ -306,7 +310,7 @@ def test_the_schedule_is_one_systemd_accepts(rendered):
     assert "Next elapse:" in checked.stdout
 
 
-def test_the_timer_names_the_service_it_triggers():
+def test_the_timer_names_the_service_it_triggers() -> None:
     """systemd pairs a timer with the service of the same stem, so the names
     have to stay in lockstep even though nothing references them explicitly."""
     timer = f"{DEPLOY_NAME}.timer"
@@ -316,7 +320,7 @@ def test_the_timer_names_the_service_it_triggers():
     assert {timer, service} <= set(UNIT_NAMES)
 
 
-def test_no_secret_is_baked_into_a_unit(rendered):
+def test_no_secret_is_baked_into_a_unit(rendered: Mapping[str, str]) -> None:
     """Credentials belong in EnvironmentFile, which is not in the repository.
 
     Scans directives only. Comments are allowed to *mention* tokens — they have
@@ -348,14 +352,14 @@ def test_no_secret_is_baked_into_a_unit(rendered):
 
 
 @pytest.fixture
-def staging(monkeypatch) -> dict[str, str]:
+def staging(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     monkeypatch.setenv("WORKBENCH_INSTANCE", "staging")
     monkeypatch.setenv("WORKBENCH_PORT", "8788")
     monkeypatch.setenv("WORKBENCH_DEPLOY_BRANCH", "staging")
     return {unit: render_unit(template) for unit, template in units()}
 
 
-def test_staging_units_are_named_apart_from_production(staging):
+def test_staging_units_are_named_apart_from_production(staging: Mapping[str, str]) -> None:
     assert set(staging) == {
         "workbench-staging.service",
         "workbench-staging-deploy.service",
@@ -366,17 +370,21 @@ def test_staging_units_are_named_apart_from_production(staging):
     }
 
 
-def test_no_unit_name_is_shared_between_instances(rendered, staging):
+def test_no_unit_name_is_shared_between_instances(
+    rendered: Mapping[str, str], staging: Mapping[str, str]
+) -> None:
     """The collision that would have staging restarting production."""
     assert set(rendered).isdisjoint(set(staging))
 
 
-def test_instances_do_not_share_a_port(rendered, staging):
+def test_instances_do_not_share_a_port(
+    rendered: Mapping[str, str], staging: Mapping[str, str]
+) -> None:
     assert "--port 8787" in rendered["workbench.service"]
     assert "--port 8788" in staging["workbench-staging.service"]
 
 
-def test_each_deployer_manages_its_own_instance(staging):
+def test_each_deployer_manages_its_own_instance(staging: Mapping[str, str]) -> None:
     """A deployer that resolved the default names would restart the wrong app."""
     deployer = staging["workbench-staging-deploy.service"]
 
@@ -384,7 +392,9 @@ def test_each_deployer_manages_its_own_instance(staging):
     assert "WORKBENCH_DEPLOY_BRANCH=staging" in deployer
 
 
-def test_production_restores_from_nothing(rendered, monkeypatch):
+def test_production_restores_from_nothing(
+    rendered: Mapping[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Restoring is a staging-only affordance.
 
     A production deployer that restored a snapshot would be overwriting live
@@ -403,7 +413,7 @@ def test_production_restores_from_nothing(rendered, monkeypatch):
     assert assigned == ["Environment=WORKBENCH_RESTORE_FROM="]
 
 
-def test_staging_restores_from_the_configured_database(monkeypatch):
+def test_staging_restores_from_the_configured_database(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_INSTANCE", "staging")
     monkeypatch.setenv("WORKBENCH_RESTORE_FROM", "/home/ian/workbench/data/workbench.db")
 
@@ -412,7 +422,7 @@ def test_staging_restores_from_the_configured_database(monkeypatch):
     assert "WORKBENCH_RESTORE_FROM=/home/ian/workbench/data/workbench.db" in deployer
 
 
-def test_instance_names_are_derived_consistently(monkeypatch):
+def test_instance_names_are_derived_consistently(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_INSTANCE", "staging")
 
     assert service_name() == "workbench-staging"
@@ -428,7 +438,7 @@ def test_instance_names_are_derived_consistently(monkeypatch):
 # It is every run failing to start with an authorisation error naming neither.
 
 
-def test_the_deployment_lives_outside_anybodys_home():
+def test_the_deployment_lives_outside_anybodys_home() -> None:
     """A checkout under /home cannot be reached by the account that serves it.
 
     Ubuntu creates home directories mode 0750, so this is not a preference:
@@ -438,13 +448,13 @@ def test_the_deployment_lives_outside_anybodys_home():
     assert not deployment_root().is_relative_to(Path("/home"))
 
 
-def test_the_account_is_the_service_name():
+def test_the_account_is_the_service_name() -> None:
     """The invariant the whole scheme rests on. If this can drift, so can the
     unit and the polkit rule that are rendered from it."""
     assert service_account() == service_name() == "workbench"
 
 
-def test_staging_gets_its_own_account_and_directory(staging):
+def test_staging_gets_its_own_account_and_directory(staging: Mapping[str, str]) -> None:
     """Staging restores production's database every deploy and runs the same
     agent code. Sharing an account would leave a staging agent holding write
     access to production's checkout, worktrees, and database."""
@@ -453,19 +463,21 @@ def test_staging_gets_its_own_account_and_directory(staging):
     assert agent_home() == Path("/home/workbench-staging")
 
 
-def test_the_instances_share_nothing(staging):
+def test_the_instances_share_nothing(staging: Mapping[str, str]) -> None:
     production = Path("/srv/workbench")
     assert deployment_root() != production
     assert not deployment_root().is_relative_to(production)
     assert service_account() != SERVICE_NAME
 
 
-def test_an_account_name_fits_in_a_username(staging):
+def test_an_account_name_fits_in_a_username(staging: Mapping[str, str]) -> None:
     """32 characters is the Linux limit, and `useradd` fails past it."""
     assert len(service_account()) <= 32
 
 
-def test_a_developers_checkout_can_say_it_is_not_a_deployment(monkeypatch, tmp_path):
+def test_a_developers_checkout_can_say_it_is_not_a_deployment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A laptop and both test harnesses run the code from wherever it was
     cloned. Without this they would all be told to relocate to /srv."""
     monkeypatch.setenv("WORKBENCH_DEPLOYMENT_ROOT", str(tmp_path))
@@ -473,7 +485,7 @@ def test_a_developers_checkout_can_say_it_is_not_a_deployment(monkeypatch, tmp_p
     assert deployment_root() == tmp_path.resolve()
 
 
-def test_the_agent_home_is_not_inside_the_checkout():
+def test_the_agent_home_is_not_inside_the_checkout() -> None:
     """The credential and the session transcripts are the two things here that
     are on neither GitHub nor the database. A relocation re-copies the
     checkout; these have to survive that."""
@@ -481,7 +493,7 @@ def test_the_agent_home_is_not_inside_the_checkout():
     assert not agent_home().is_relative_to(deployment_root())
 
 
-def test_the_account_commits_under_a_name_that_identifies_the_machine():
+def test_the_account_commits_under_a_name_that_identifies_the_machine() -> None:
     """git refuses to commit without an identity, and nothing here can answer a
     prompt — so the failure is an agent run dying several minutes in, having
     already done the work. The default email is non-routable on purpose: it
@@ -492,7 +504,7 @@ def test_the_account_commits_under_a_name_that_identifies_the_machine():
     assert email.startswith("workbench@")
 
 
-def test_the_identity_can_be_pointed_at_a_real_account(monkeypatch):
+def test_the_identity_can_be_pointed_at_a_real_account(monkeypatch: pytest.MonkeyPatch) -> None:
     """For when commits should be attributed to a GitHub user instead."""
     monkeypatch.setenv("WORKBENCH_GIT_NAME", "Ian's Robot")
     monkeypatch.setenv("WORKBENCH_GIT_EMAIL", "robot@example.com")
@@ -508,14 +520,14 @@ def test_the_identity_can_be_pointed_at_a_real_account(monkeypatch):
 # refused up front from now on.
 
 
-def test_a_checkout_under_tmp_is_refused(monkeypatch, tmp_path):
+def test_a_checkout_under_tmp_is_refused(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("workbench.install.repo_root", lambda: Path("/tmp/workbench"))
 
     with pytest.raises(InstallError, match="PrivateTmp"):
         check_not_under_private_tmp()
 
 
-def test_var_tmp_is_refused_too(monkeypatch):
+def test_var_tmp_is_refused_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """PrivateTmp covers /var/tmp as well, which is the less obvious half."""
     monkeypatch.setattr("workbench.install.repo_root", lambda: Path("/var/tmp/workbench"))
 
@@ -523,19 +535,19 @@ def test_var_tmp_is_refused_too(monkeypatch):
         check_not_under_private_tmp()
 
 
-def test_a_checkout_under_home_is_fine(monkeypatch):
+def test_a_checkout_under_home_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("workbench.install.repo_root", lambda: Path.home() / "workbench")
 
     check_not_under_private_tmp()
 
 
-def test_the_service_still_gets_a_private_tmp(rendered):
+def test_the_service_still_gets_a_private_tmp(rendered: Mapping[str, str]) -> None:
     """The refusal above only makes sense while this is actually set."""
     assert "PrivateTmp=yes" in rendered["workbench.service"]
 
 
 @pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="systemd-analyze not present")
-def test_systemd_accepts_the_units(rendered, tmp_path):
+def test_systemd_accepts_the_units(rendered: Mapping[str, str], tmp_path: Path) -> None:
     """The real parser's opinion, rather than ours.
 
     Catches unknown directives and malformed values that string assertions
@@ -562,7 +574,7 @@ def test_systemd_accepts_the_units(rendered, tmp_path):
     assert ours == [], "\n".join(ours)
 
 
-def test_a_deploy_installs_everything_an_install_does(monkeypatch):
+def test_a_deploy_installs_everything_an_install_does(monkeypatch: pytest.MonkeyPatch) -> None:
     """The gap that made every run fail with access denied on an updated box.
 
     `install.sh` wrote the polkit rule and the deployer did not, so a machine
@@ -594,14 +606,16 @@ def test_a_deploy_installs_everything_an_install_does(monkeypatch):
     assert called == ["units", "polkit", "remote-control"]
 
 
-def test_a_failure_installing_the_rule_is_reported_not_raised(monkeypatch):
+def test_a_failure_installing_the_rule_is_reported_not_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A deploy reports into the journal rather than dying on a traceback."""
     from workbench import deploy
 
     monkeypatch.setattr("workbench.install.systemd_is_running", lambda: True)
     monkeypatch.setattr("workbench.install.install_units", lambda: None)
 
-    def explode():
+    def explode() -> Never:
         raise OSError("read-only filesystem")
 
     monkeypatch.setattr("workbench.install.install_polkit_rule", explode)
@@ -612,7 +626,9 @@ def test_a_failure_installing_the_rule_is_reported_not_raised(monkeypatch):
     assert "read-only filesystem" in str(result)
 
 
-def test_units_are_installed_even_when_there_is_nothing_to_pull(monkeypatch):
+def test_units_are_installed_even_when_there_is_nothing_to_pull(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The trap that left a machine running code whose install half never ran.
 
     A change to the deployer takes effect on the deploy *after* the one that
@@ -633,7 +649,7 @@ def test_units_are_installed_even_when_there_is_nothing_to_pull(monkeypatch):
     assert called == ["refreshed"]
 
 
-def test_an_idle_tick_does_not_restart_anything(monkeypatch):
+def test_an_idle_tick_does_not_restart_anything(monkeypatch: pytest.MonkeyPatch) -> None:
     """Converging is not deploying: nothing was pulled, so nothing is rebuilt."""
     from workbench import deploy
 
@@ -646,7 +662,7 @@ def test_an_idle_tick_does_not_restart_anything(monkeypatch):
     assert isinstance(deploy.deploy(), deploy.AlreadyCurrent)
 
 
-def test_a_failure_converging_is_reported(monkeypatch):
+def test_a_failure_converging_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     from workbench import deploy
 
     monkeypatch.setattr(deploy, "advance_checkout", lambda: deploy.AlreadyCurrent("abc1234"))
@@ -657,7 +673,9 @@ def test_a_failure_converging_is_reported(monkeypatch):
     assert isinstance(deploy.deploy(), deploy.DeployFailed)
 
 
-def test_the_install_points_at_the_deployments_own_interpreter(monkeypatch, tmp_path, caplog):
+def test_the_install_points_at_the_deployments_own_interpreter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """Not `sys.executable`, which is a different thing after a relocation.
 
     The installer is started by `uv run` from whichever checkout someone typed
@@ -675,7 +693,7 @@ def test_the_install_points_at_the_deployments_own_interpreter(monkeypatch, tmp_
     assert sys.executable not in caplog.text
 
 
-def test_every_timer_placeholder_is_one_an_older_installer_provides():
+def test_every_timer_placeholder_is_one_an_older_installer_provides() -> None:
     """A template is read from the new checkout and rendered by the old
     installer — the deployer imports its own code before it pulls. So a
     template needing a placeholder the running renderer has never heard of
@@ -693,7 +711,7 @@ def test_every_timer_placeholder_is_one_an_older_installer_provides():
     assert "__" not in schedule[0]
 
 
-def test_the_interval_a_person_is_told_matches_the_one_configured():
+def test_the_interval_a_person_is_told_matches_the_one_configured() -> None:
     """The schedule moved into the template and the wording stayed behind, so
     nothing but this keeps them honest. Being told deploys land within five
     minutes when they land every fifteen is worse than being told nothing."""
@@ -707,7 +725,7 @@ def test_the_interval_a_person_is_told_matches_the_one_configured():
     assert f"{minutes}min" == install.DEPLOY_INTERVAL
 
 
-def test_no_placeholder_survives_in_the_gaming_rule(monkeypatch):
+def test_no_placeholder_survives_in_the_gaming_rule(monkeypatch: pytest.MonkeyPatch) -> None:
     """Outside `units()` like the run rule, and worse if unsubstituted: a rule
     granting nothing to nobody means Sunshine's prep command is refused, the
     game launches anyway, and the model keeps the card. Nothing looks broken."""
@@ -720,7 +738,7 @@ def test_no_placeholder_survives_in_the_gaming_rule(monkeypatch):
     assert leftover == []
 
 
-def test_the_gaming_rule_grants_the_unit_the_switch_is(monkeypatch):
+def test_the_gaming_rule_grants_the_unit_the_switch_is(monkeypatch: pytest.MonkeyPatch) -> None:
     """The same agreement the run rule has to reach, between two more files.
     A rule naming a different unit than the one that exists is an authorisation
     error naming neither."""
@@ -745,7 +763,7 @@ def _directives(rendered: str) -> str:
     )
 
 
-def test_the_gaming_rule_grants_the_recorded_person(monkeypatch):
+def test_the_gaming_rule_grants_the_recorded_person(monkeypatch: pytest.MonkeyPatch) -> None:
     """The whole reason the username is recorded rather than a boolean.
     Sunshine runs in a human's graphical session, so the grant has to name one
     — on the server that is emphatically not the account Workbench runs as,
@@ -760,7 +778,7 @@ def test_the_gaming_rule_grants_the_recorded_person(monkeypatch):
     assert granted.group(1) == "someone-else"
 
 
-def test_the_switch_runs_as_root_because_it_drives_ollama(monkeypatch):
+def test_the_switch_runs_as_root_because_it_drives_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     """Unlike every other unit here. Stopping ollama.service needs it, and the
     unit writes nothing into the deployment, so it leaves no root-owned file
     for the service account to trip over."""
@@ -773,7 +791,7 @@ def test_the_switch_runs_as_root_because_it_drives_ollama(monkeypatch):
     assert "[Install]" not in _directives(service)
 
 
-def test_the_switch_does_not_conflict_with_ollama(monkeypatch):
+def test_the_switch_does_not_conflict_with_ollama(monkeypatch: pytest.MonkeyPatch) -> None:
     """`Conflicts=` is symmetric, so anything starting ollama would kill a live
     game, and an ExecStop that starts a unit it is ordered against deadlocks.
     The exclusion is one-directional on purpose, and this pins that."""
@@ -783,17 +801,19 @@ def test_the_switch_does_not_conflict_with_ollama(monkeypatch):
     assert "Conflicts=" not in _directives(service)
 
 
-def test_a_run_may_open_enough_files_to_run_a_test_suite():
+def test_a_run_may_open_enough_files_to_run_a_test_suite() -> None:
     """At systemd's default 1,024 this project's own suite cannot finish:
     part 1 of task 64 crashed at pytest teardown with "Too many open files"."""
     assert "LimitNOFILE=65536" in render_unit("workbench-run@.service.template")
 
 
-def test_a_named_logins_token_can_be_refreshed():
+def test_a_named_logins_token_can_be_refreshed() -> None:
     assert ".claude-logins" in render_unit("workbench-run@.service.template")
 
 
-def test_no_placeholder_survives_in_the_node_rule_or_its_units(monkeypatch):
+def test_no_placeholder_survives_in_the_node_rule_or_its_units(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A rule naming `__USER__` grants nobody, and the Play button is refused
     with an authorisation error that names neither."""
     monkeypatch.setenv("WORKBENCH_GAMING_USER", "ian")
@@ -807,7 +827,9 @@ def test_no_placeholder_survives_in_the_node_rule_or_its_units(monkeypatch):
         assert leftover == [], template
 
 
-def test_the_node_rule_grants_the_listener_exactly_its_buttons(monkeypatch):
+def test_the_node_rule_grants_the_listener_exactly_its_buttons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The listener is unauthenticated on the LAN, so its account must be able
     to start the stream and Steam and nothing else at all."""
     monkeypatch.setenv("WORKBENCH_GAMING_USER", "ian")
@@ -826,7 +848,7 @@ def test_the_node_rule_grants_the_listener_exactly_its_buttons(monkeypatch):
     assert granted == {CLIENT_UNIT_NAME, f"{steam_up_unit_name()}.service"}
 
 
-def test_the_listener_never_runs_as_root(monkeypatch):
+def test_the_listener_never_runs_as_root(monkeypatch: pytest.MonkeyPatch) -> None:
     service = _directives(render_unit("workbench-node.service.template"))
 
     assert "User=root" not in service
@@ -835,7 +857,7 @@ def test_the_listener_never_runs_as_root(monkeypatch):
     assert node_control_unit_name() == "workbench-node"
 
 
-def test_steam_is_started_in_the_players_own_manager(monkeypatch):
+def test_steam_is_started_in_the_players_own_manager(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_GAMING_USER", "ian")
     service = _directives(render_unit("workbench-steam-up.service.template"))
 
@@ -844,7 +866,9 @@ def test_steam_is_started_in_the_players_own_manager(monkeypatch):
     assert "RemainAfterExit" not in service
 
 
-def test_a_project_session_can_write_clones_but_not_the_database(rendered):
+def test_a_project_session_can_write_clones_but_not_the_database(
+    rendered: Mapping[str, str],
+) -> None:
     """Its project's clone is where it works; the database beside it is the one
     file GitHub cannot give back."""
     unit = directives(rendered[f"{PROJECT_SESSION_NAME}@.service"])

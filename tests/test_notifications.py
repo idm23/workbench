@@ -6,7 +6,9 @@ hear about them, and what happens when a push fails — because the one thing a
 notification must never do is affect the run it is about.
 """
 
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import Never, TypedDict
 
 import pytest
 from sqlalchemy.orm import Session
@@ -36,7 +38,7 @@ from workbench.runs.store import create_run, finish_run
 
 
 @pytest.fixture(autouse=True)
-def keys(monkeypatch):
+def keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """A machine that has been through the installer. Without this every send
     is skipped, which would make most of these pass for the wrong reason."""
     monkeypatch.setenv("WORKBENCH_VAPID_PRIVATE_KEY", "a-private-key")
@@ -44,7 +46,7 @@ def keys(monkeypatch):
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
+def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -54,7 +56,7 @@ def db(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def user(db) -> User:
+def user(db: Session) -> User:
     person = User(name="ian")
     db.add(person)
     db.commit()
@@ -62,7 +64,7 @@ def user(db) -> User:
 
 
 @pytest.fixture
-def task(db, user) -> Task:
+def task(db: Session, user: User) -> Task:
     project = Project(user=user, owner="idm23", repo="workbench", github_url="u")
     item = Task(project=project, title="Add a healthz endpoint")
     db.add(item)
@@ -70,10 +72,17 @@ def task(db, user) -> Task:
     return item
 
 
+class Push(TypedDict):
+    """One push that would have gone out: to which device, saying what."""
+
+    device: DeviceSubscription
+    payload: str
+
+
 @pytest.fixture
-def sent(monkeypatch) -> list[dict]:
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[Push]:
     """Every push that would have gone out."""
-    posted: list[dict] = []
+    posted: list[Push] = []
     monkeypatch.setattr(
         notifications,
         "_send",
@@ -83,12 +92,12 @@ def sent(monkeypatch) -> list[dict]:
 
 
 def a_device(
-    db,
-    user,
+    db: Session,
+    user: User,
     *,
     endpoint: str = "https://push.example/abc",
     label: str = "iPhone",
-    event_kinds: list[str] | None = None,
+    event_kinds: Sequence[str] | None = None,
 ) -> DeviceSubscription:
     return subscribe(
         db,
@@ -104,7 +113,7 @@ def a_device(
 # --- Which transitions are worth an interruption ----------------------------
 
 
-def test_a_question_is_something_only_you_can_unblock(db, task):
+def test_a_question_is_something_only_you_can_unblock(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     run.outcome_detail = "Should this replace the old endpoint?"
     finish_run(db, run, RunStatus.AWAITING_ANSWER)
@@ -119,7 +128,7 @@ def test_a_question_is_something_only_you_can_unblock(db, task):
     assert body == "Should this replace the old endpoint?"
 
 
-def test_a_plan_waiting_to_be_read_is_too(db, task):
+def test_a_plan_waiting_to_be_read_is_too(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.PLAN, backend="claude")
     finish_run(db, run, RunStatus.AWAITING_REVIEW)
 
@@ -132,7 +141,7 @@ def test_a_plan_waiting_to_be_read_is_too(db, task):
     assert "ready to read" in title
 
 
-def test_a_finished_run_is_news_rather_than_a_summons(db, task):
+def test_a_finished_run_is_news_rather_than_a_summons(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     finish_run(db, run, RunStatus.SUCCEEDED, summary="Added the endpoint and a test.")
 
@@ -146,7 +155,7 @@ def test_a_finished_run_is_news_rather_than_a_summons(db, task):
     assert "Added the endpoint" in body
 
 
-def test_a_failure_says_why(db, task):
+def test_a_failure_says_why(db: Session, task: Task) -> None:
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     finish_run(db, run, RunStatus.FAILED, error="Tests fail and I could not find why.")
 
@@ -159,7 +168,7 @@ def test_a_failure_says_why(db, task):
     assert "Tests fail" in body
 
 
-def test_cancelling_says_nothing(db, task):
+def test_cancelling_says_nothing(db: Session, task: Task) -> None:
     """You pressed the button. Being told is being told what you just did."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     finish_run(db, run, RunStatus.CANCELLED)
@@ -170,7 +179,9 @@ def test_cancelling_says_nothing(db, task):
 # --- Who hears about it -----------------------------------------------------
 
 
-def test_a_run_ending_notifies_the_owner(db, task, user, sent):
+def test_a_run_ending_notifies_the_owner(
+    db: Session, task: Task, user: User, sent: Sequence[Push]
+) -> None:
     a_device(db, user)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
 
@@ -181,7 +192,9 @@ def test_a_run_ending_notifies_the_owner(db, task, user, sent):
     assert f'"url": "/runs/{run.id}"' in sent[0]["payload"]
 
 
-def test_a_silenced_device_hears_nothing(db, task, user, sent):
+def test_a_silenced_device_hears_nothing(
+    db: Session, task: Task, user: User, sent: Sequence[Push]
+) -> None:
     set_enabled(db, a_device(db, user), False)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
 
@@ -190,7 +203,9 @@ def test_a_silenced_device_hears_nothing(db, task, user, sent):
     assert sent == []
 
 
-def test_a_device_can_want_only_the_interruptions(db, task, user, sent):
+def test_a_device_can_want_only_the_interruptions(
+    db: Session, task: Task, user: User, sent: Sequence[Push]
+) -> None:
     """The reason kinds are a list rather than a flag: a phone worth waking for
     a question is not necessarily worth waking for every finished run."""
     a_device(db, user, event_kinds=[RUN_NEEDS_YOU])
@@ -204,7 +219,9 @@ def test_a_device_can_want_only_the_interruptions(db, task, user, sent):
     assert len(sent) == 1
 
 
-def test_another_persons_devices_are_not_told(db, task, user, sent):
+def test_another_persons_devices_are_not_told(
+    db: Session, task: Task, user: User, sent: Sequence[Push]
+) -> None:
     stranger = User(name="someone-else")
     db.add(stranger)
     db.commit()
@@ -216,7 +233,9 @@ def test_another_persons_devices_are_not_told(db, task, user, sent):
     assert sent == []
 
 
-def test_a_machine_with_no_keys_sends_nothing(db, task, user, sent, monkeypatch):
+def test_a_machine_with_no_keys_sends_nothing(
+    db: Session, task: Task, user: User, sent: Sequence[Push], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("WORKBENCH_VAPID_PRIVATE_KEY")
     a_device(db, user)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
@@ -229,7 +248,7 @@ def test_a_machine_with_no_keys_sends_nothing(db, task, user, sent, monkeypatch)
 # --- Subscribing ------------------------------------------------------------
 
 
-def test_subscribing_twice_from_one_device_is_one_device(db, user):
+def test_subscribing_twice_from_one_device_is_one_device(db: Session, user: User) -> None:
     """A browser hands back the same endpoint, and two rows would mean two
     notifications for one event."""
     a_device(db, user)
@@ -241,11 +260,11 @@ def test_subscribing_twice_from_one_device_is_one_device(db, user):
     assert devices[0].label == "iPhone 15"
 
 
-def test_a_new_subscription_wants_everything_by_default(db, user):
+def test_a_new_subscription_wants_everything_by_default(db: Session, user: User) -> None:
     assert set(a_device(db, user).event_kinds) == set(ALL_KINDS)
 
 
-def test_re_subscribing_clears_a_previous_failure(db, user):
+def test_re_subscribing_clears_a_previous_failure(db: Session, user: User) -> None:
     device = a_device(db, user)
     device.enabled = False
     device.last_error = "gone"
@@ -257,7 +276,7 @@ def test_re_subscribing_clears_a_previous_failure(db, user):
     assert revived.last_error is None
 
 
-def test_forgetting_a_device_removes_it(db, user):
+def test_forgetting_a_device_removes_it(db: Session, user: User) -> None:
     forget(db, a_device(db, user))
 
     assert devices_for(db, user.id) == []
@@ -266,11 +285,13 @@ def test_forgetting_a_device_removes_it(db, user):
 # --- When a push fails ------------------------------------------------------
 
 
-def test_a_failing_push_never_reaches_the_run(db, task, user, monkeypatch):
+def test_a_failing_push_never_reaches_the_run(
+    db: Session, task: Task, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The one thing this must never do. A person not being told is worth a log
     line; it is not worth failing the run that was trying to tell them."""
 
-    def explode(device, payload):
+    def explode(device: DeviceSubscription, payload: str) -> Never:
         raise RuntimeError("the push service is on fire")
 
     monkeypatch.setattr(notifications, "_send", explode)
@@ -283,7 +304,9 @@ def test_a_failing_push_never_reaches_the_run(db, task, user, monkeypatch):
     assert run.summary == "Done."
 
 
-def test_a_gone_subscription_is_disabled_rather_than_deleted(db, user, monkeypatch):
+def test_a_gone_subscription_is_disabled_rather_than_deleted(
+    db: Session, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Only the push service knows a browser threw its subscription away.
     Disabled keeps the row, and the reason, in the list."""
 
@@ -297,7 +320,7 @@ def test_a_gone_subscription_is_disabled_rather_than_deleted(db, user, monkeypat
 
     monkeypatch.setattr(pywebpush, "WebPushException", GoneError)
 
-    def refuse(**kwargs):
+    def refuse(**kwargs: object) -> Never:
         raise GoneError("gone")
 
     monkeypatch.setattr(pywebpush, "webpush", refuse)
@@ -309,7 +332,9 @@ def test_a_gone_subscription_is_disabled_rather_than_deleted(db, user, monkeypat
     assert "gone" in device.last_error
 
 
-def test_the_default_subject_is_one_a_push_service_will_accept(monkeypatch):
+def test_the_default_subject_is_one_a_push_service_will_accept(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Found by sending a real push rather than a stubbed one: the library
     requires a `sub` that could route, so `mailto:workbench@some-hostname` is
     refused — and the error names neither the setting nor the reason."""
@@ -322,7 +347,7 @@ def test_the_default_subject_is_one_a_push_service_will_accept(monkeypatch):
     assert _check_sub(vapid_subject())
 
 
-def test_a_configured_subject_wins(monkeypatch):
+def test_a_configured_subject_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WORKBENCH_VAPID_SUBJECT", "mailto:ian@example.com")
 
     from workbench.config import vapid_subject
@@ -333,7 +358,9 @@ def test_a_configured_subject_wins(monkeypatch):
 # --- Serving the worker ------------------------------------------------------
 
 
-def test_the_service_worker_is_served_from_the_root(tmp_path, monkeypatch):
+def test_the_service_worker_is_served_from_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Its scope is the directory it is served from. At `/static/sw.js` it
     could only ever control `/static/…`, so subscribing from a user page waited
     on a worker that would never control it — the button stayed disabled and
@@ -351,7 +378,7 @@ def test_the_service_worker_is_served_from_the_root(tmp_path, monkeypatch):
     assert "showNotification" in response.text
 
 
-def test_the_subscription_script_registers_the_root_worker():
+def test_the_subscription_script_registers_the_root_worker() -> None:
     """Pinned because the failure is silent: a worker registered under
     `/static` installs perfectly and then controls nothing that matters."""
     source = (
@@ -369,7 +396,7 @@ def test_the_subscription_script_registers_the_root_worker():
 # --- The token this machine signs with --------------------------------------
 
 
-def test_the_token_expires_inside_apples_window():
+def test_the_token_expires_inside_apples_window() -> None:
     """Apple requires *no more than* 24 hours, `py_vapid` asks for exactly
     that, and this machine's clock was measured 2.4 seconds fast — so every
     push came back `403 BadJwtToken`, a four-word reason for a two-second
@@ -388,13 +415,15 @@ def test_the_token_expires_inside_apples_window():
     assert lifetime <= 12 * 60 * 60
 
 
-def test_the_token_says_who_is_sending():
+def test_the_token_says_who_is_sending() -> None:
     from workbench.notifications import vapid_claims
 
     assert str(vapid_claims()["sub"]).startswith("mailto:")
 
 
-def test_a_test_push_reports_whether_it_worked(db, user, monkeypatch):
+def test_a_test_push_reports_whether_it_worked(
+    db: Session, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The point of the button: an answer now, rather than after a run."""
     from workbench.notifications import send_test
 
@@ -404,7 +433,9 @@ def test_a_test_push_reports_whether_it_worked(db, user, monkeypatch):
     assert send_test(db, device) is True
 
 
-def test_a_failing_test_push_says_so(db, user, monkeypatch):
+def test_a_failing_test_push_says_so(
+    db: Session, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from workbench.notifications import send_test
 
     device = a_device(db, user)
@@ -413,7 +444,9 @@ def test_a_failing_test_push_says_so(db, user, monkeypatch):
     assert send_test(db, device) is False
 
 
-def test_the_subject_prefers_the_site_it_was_subscribed_from(monkeypatch):
+def test_the_subject_prefers_the_site_it_was_subscribed_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Apple refused `mailto:workbench@<host>.invalid` — syntactically a
     mailto, semantically an address reserved so it can never exist. The site's
     own URL is real, reachable, and exactly the contact information the claim
@@ -426,7 +459,7 @@ def test_the_subject_prefers_the_site_it_was_subscribed_from(monkeypatch):
     assert vapid_subject(None).startswith("mailto:")
 
 
-def test_an_explicit_subject_still_wins(monkeypatch):
+def test_an_explicit_subject_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
     from workbench.config import vapid_subject
 
     monkeypatch.setenv("WORKBENCH_VAPID_SUBJECT", "https://chosen.example")
@@ -434,7 +467,7 @@ def test_an_explicit_subject_still_wins(monkeypatch):
     assert vapid_subject("https://somewhere.else") == "https://chosen.example"
 
 
-def test_a_device_signs_with_the_site_it_came_from(db, user):
+def test_a_device_signs_with_the_site_it_came_from(db: Session, user: User) -> None:
     from workbench.notifications import vapid_claims
 
     device = a_device(db, user)
@@ -444,14 +477,16 @@ def test_a_device_signs_with_the_site_it_came_from(db, user):
     assert vapid_claims(device.site_url)["sub"] == "https://homebox-core.ts.net"
 
 
-def test_a_failed_push_records_what_it_claimed(db, user, monkeypatch):
+def test_a_failed_push_records_what_it_claimed(
+    db: Session, user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """So the next failure explains itself instead of needing this session."""
     import pywebpush
 
     class RefusedError(Exception):
         response = None
 
-    def refuse(**kwargs):
+    def refuse(**kwargs: object) -> Never:
         raise RefusedError("BadJwtToken")
 
     monkeypatch.setattr(pywebpush, "WebPushException", RefusedError)
@@ -465,7 +500,9 @@ def test_a_failed_push_records_what_it_claimed(db, user, monkeypatch):
     assert "signed as https://homebox-core.ts.net" in device.last_error
 
 
-def test_mismatched_keys_are_reported_rather_than_left_to_the_push_service(monkeypatch):
+def test_mismatched_keys_are_reported_rather_than_left_to_the_push_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Subscribing works, the device appears, and every push is refused with
     four words. A check can say it outright."""
     import base64

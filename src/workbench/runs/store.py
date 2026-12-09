@@ -30,6 +30,7 @@ from workbench.database.models import (
     RunStatus,
     Task,
 )
+from workbench.jsontypes import JsonObject
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ def next_seq(db: Session, run_id: int) -> int:
 
 
 def append_event(
-    db: Session, run_id: int, kind: RunEventKind, payload: dict | None = None
+    db: Session, run_id: int, kind: RunEventKind, payload: JsonObject | None = None
 ) -> RunEvent:
     """Add one event to a run's log and commit it immediately.
 
@@ -267,7 +268,7 @@ def finish_run(
     total_cost_usd: float | None = None,
     num_turns: int | None = None,
     outcome_detail: str | None = None,
-    proposed_subtasks: dict | None = None,
+    proposed_subtasks: JsonObject | None = None,
     pr_url: str | None = None,
 ) -> Run:
     """Record how a run ended, whatever the ending was.
