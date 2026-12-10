@@ -49,6 +49,9 @@ class FakeExecutor:
     started: list[int] = field(default_factory=list)
     cancelled: list[str] = field(default_factory=list)
 
+    def planned_handle(self, run_id: int) -> str:
+        return ""
+
     def start(self, run_id: int) -> StartRefused | Started:
         if self.refuses:
             return StartRefused(self.refuses)
@@ -154,12 +157,30 @@ def test_the_handle_is_recorded_before_the_job_is_asked_to_run(
     """
     seen: list[str | None] = []
 
-    class WatchfulSystemd(SystemdUnitExecutor):
+    @dataclass
+    class WatchfulSystemd:
+        """The systemd executor, watching the handle each run has when it starts."""
+
+        inner: SystemdUnitExecutor = field(default_factory=SystemdUnitExecutor)
+
+        @property
+        def name(self) -> str:
+            return self.inner.name
+
+        def planned_handle(self, run_id: int) -> str:
+            return self.inner.planned_handle(run_id)
+
         def start(self, run_id: int) -> Started:
             launched = db.get(Run, run_id)
             assert launched is not None
             seen.append(launched.handle)
             return Started(run_unit_name(run_id))
+
+        def cancel(self, handle: str) -> bool:
+            return self.inner.cancel(handle)
+
+        def is_running(self, handle: str) -> bool:
+            return self.inner.is_running(handle)
 
     monkeypatch.setattr(lifecycle, "get_executor", lambda _name=None: WatchfulSystemd())
 
