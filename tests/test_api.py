@@ -285,6 +285,9 @@ class _FakeExecutor:
         self.refuses = refuses
         self.started: list[int] = []
 
+    def planned_handle(self, run_id: int) -> str:
+        return ""
+
     def start(self, run_id: int) -> StartRefused | Started:
         if self.refuses:
             return StartRefused(self.refuses)

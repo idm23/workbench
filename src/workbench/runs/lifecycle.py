@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from workbench.agents.registry import UnknownBackend, available_backends, get_backend
 from workbench.config import claude_login_names, default_agent_backend, max_concurrent_runs
 from workbench.database.models import Project, Run, RunEventKind, RunPhase, RunStatus, Task
-from workbench.runs.executors import Executor, Started, UnknownExecutor, get_executor
+from workbench.runs.executors import Started, UnknownExecutor, get_executor
 from workbench.runs.rate_limits import exhausted_windows
 from workbench.runs.store import (
     append_event,
@@ -150,7 +150,7 @@ def _launch(db: Session, run: Run, executor: str | None) -> StartResult:
 
     # Recorded before the job exists, so there is never a moment where
     # something is running and nothing knows how to stop it.
-    record_launch(db, run, implementation.name, _handle_for(implementation, run.id))
+    record_launch(db, run, implementation.name, implementation.planned_handle(run.id))
     append_event(
         db,
         run.id,
@@ -508,21 +508,6 @@ def start_conversation(
     chosen = backend or choose_backend(db, project).backend
     run = create_conversation(db, project, backend=chosen, seed_message=seed_message)
     return _launch(db, run, executor)
-
-
-def _handle_for(implementation: Executor, run_id: int) -> str:
-    """The handle a run will have, where that is knowable in advance.
-
-    A systemd unit's name is derived from the run id, so it can be written
-    before the unit exists. A pid cannot be, so the local executor gets a
-    placeholder that its own `start` immediately replaces.
-    """
-    from workbench.config import run_unit_name
-    from workbench.runs.executors import SystemdUnitExecutor
-
-    if isinstance(implementation, SystemdUnitExecutor):
-        return run_unit_name(run_id)
-    return ""
 
 
 @dataclass(frozen=True)
