@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import TracebackType
-from typing import Never, Self, TypedDict, Unpack
+from typing import Never, Protocol, Self, TypedDict, Unpack
 
 import pytest
 from claude_agent_sdk import (
@@ -110,32 +110,40 @@ class Captured:
         return self.built_with[-1]
 
 
-class SdkClient:
+class SdkClient(Protocol):
     """The surface of `ClaudeSDKClient` the backend drives: connect, send, receive.
 
-    Each test's fake overrides only the part whose behaviour it chooses.
+    Each test's fake is a class of its own with this shape.
     """
 
-    def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
-        self.options = options
-
-    async def __aenter__(self) -> Self:
-        return self
+    async def __aenter__(self) -> Self: ...
 
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
         tb: TracebackType | None,
-    ) -> bool:
-        return False
+    ) -> bool: ...
 
-    async def query(self, prompt: str, session_id: str = "default") -> None:
-        pass
+    async def query(self, prompt: str, session_id: str = "default") -> None: ...
 
-    async def receive_response(self) -> AsyncIterator[Message]:
-        return
-        yield  # pragma: no cover - makes this an async generator
+    def receive_response(self) -> AsyncIterator[Message]: ...
+
+
+class MakeClient(Protocol):
+    """What the backend calls `ClaudeSDKClient` as: a fake's class is one."""
+
+    def __call__(self, options: ClaudeAgentOptions | None = None) -> SdkClient: ...
+
+
+async def exit_quietly(
+    client: object,
+    exc_type: type[BaseException] | None,
+    exc: BaseException | None,
+    tb: TracebackType | None,
+) -> bool:
+    """A fake's `__aexit__`: closing does nothing and lets any error through."""
+    return False
 
 
 def sent(prompt: str) -> str:
@@ -149,22 +157,22 @@ def sent(prompt: str) -> str:
     return backend_module.prompt_for(a_request(prompt=prompt))
 
 
-def stub_client(
-    turns: Sequence[Sequence[Message]], captured: Captured | None = None
-) -> type[SdkClient]:
+def stub_client(turns: Sequence[Sequence[Message]], captured: Captured | None = None) -> MakeClient:
     """Replace `ClaudeSDKClient` with a fake that stays connected across
     turns, answering each `query()` with the next canned list of messages —
     the shape the real backend now drives, one connection for the whole
     run rather than one `query()` call per attempt."""
     remaining = list(turns)
 
-    class FakeClient(SdkClient):
+    class FakeClient:
         def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
             if captured is not None and options is not None:
                 captured.built_with.append(options)
 
         async def __aenter__(self) -> Self:
             return self
+
+        __aexit__ = exit_quietly
 
         async def query(self, prompt: str, session_id: str = "default") -> None:
             if captured is not None:
@@ -178,12 +186,12 @@ def stub_client(
     return FakeClient
 
 
-def stub_client_raising(error: Exception, *, on: str) -> type[SdkClient]:
+def stub_client_raising(error: Exception, *, on: str) -> MakeClient:
     """A fake that raises at a chosen point in the connection's lifecycle —
     `"enter"` for a transport that never spawns (a missing CLI), `"receive"`
     for one that dies mid-stream (a crashed subprocess)."""
 
-    class FakeClient(SdkClient):
+    class FakeClient:
         def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
             pass
 
@@ -191,6 +199,8 @@ def stub_client_raising(error: Exception, *, on: str) -> type[SdkClient]:
             if on == "enter":
                 raise error
             return self
+
+        __aexit__ = exit_quietly
 
         async def query(self, prompt: str, session_id: str = "default") -> None:
             pass
@@ -205,14 +215,14 @@ def stub_client_raising(error: Exception, *, on: str) -> type[SdkClient]:
 
 def stub_client_refusing_resume(
     turns: Sequence[Sequence[Message]], error: Exception
-) -> tuple[type[SdkClient], list[ClaudeAgentOptions]]:
+) -> tuple[MakeClient, list[ClaudeAgentOptions]]:
     """A fake that raises `error` while connecting with `resume` set, and
     behaves like a normal `stub_client` once retried without one — the
     shape a stale resume token actually produces."""
     remaining = list(turns)
     seen_options: list[ClaudeAgentOptions] = []
 
-    class FakeClient(SdkClient):
+    class FakeClient:
         def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
             assert options is not None, "the backend always builds the client with options"
             seen_options.append(options)
@@ -222,6 +232,8 @@ def stub_client_refusing_resume(
             if self._resume:
                 raise error
             return self
+
+        __aexit__ = exit_quietly
 
         async def query(self, prompt: str, session_id: str = "default") -> None:
             pass
@@ -1011,12 +1023,14 @@ def test_a_run_with_nothing_to_resume_never_retries(monkeypatch: pytest.MonkeyPa
     this must not somehow still trigger a second attempt."""
     attempts: list[ClaudeAgentOptions | None] = []
 
-    class FakeClient(SdkClient):
+    class FakeClient:
         def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
             attempts.append(options)
 
         async def __aenter__(self) -> Self:
             raise _forgotten_session_error()
+
+        __aexit__ = exit_quietly
 
         async def query(self, prompt: str, session_id: str = "default") -> None:
             pass
@@ -1038,12 +1052,14 @@ def test_a_still_stale_retry_fails_cleanly_rather_than_looping(
 ) -> None:
     """The fresh attempt can fail too — the retry is one attempt, not a loop."""
 
-    class AlwaysRefuses(SdkClient):
+    class AlwaysRefuses:
         def __init__(self, options: ClaudeAgentOptions | None = None) -> None:
             pass
 
         async def __aenter__(self) -> Self:
             raise _forgotten_session_error()
+
+        __aexit__ = exit_quietly
 
         async def query(self, prompt: str, session_id: str = "default") -> None:
             pass
