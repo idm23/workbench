@@ -70,6 +70,15 @@ class Executor(Protocol):
         """The identifier stored in `runs.executor`."""
         ...
 
+    def planned_handle(self, run_id: int) -> str:
+        """The handle a run will have, where that is knowable in advance.
+
+        Recorded before `start`, so a crash between the two still leaves the
+        run reachable. Empty where it is not knowable: `start`'s own handle
+        replaces it.
+        """
+        ...
+
     def start(self, run_id: int) -> StartResult: ...
 
     def cancel(self, handle: str) -> bool:
@@ -119,6 +128,10 @@ class SystemdUnitExecutor:
     @property
     def name(self) -> str:
         return SYSTEMD_EXECUTOR
+
+    def planned_handle(self, run_id: int) -> str:
+        """A unit's name is derived from the run id, so it is known before the unit exists."""
+        return run_unit_name(run_id)
 
     def _systemctl(self, *args: str) -> subprocess.CompletedProcess[str] | None:
         try:
@@ -172,6 +185,10 @@ class LocalProcessExecutor:
     @property
     def name(self) -> str:
         return DEFAULT_EXECUTOR
+
+    def planned_handle(self, run_id: int) -> str:
+        """A pid cannot be known in advance: `start` records the real one."""
+        return ""
 
     def start(self, run_id: int) -> StartResult:
         try:
