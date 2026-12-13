@@ -67,6 +67,12 @@ X11_CONF_PATH = Path("/etc/X11/xorg.conf.d/10-workbench-dummy.conf")
 
 X11_UNIT_NAME = "workbench-x11.service"
 
+#: Where needrestart reads extra configuration. See the template for why the
+#: render surface needs some: an unattended upgrade otherwise restarts the X
+#: server under a running game.
+NEEDRESTART_DIR = Path("/etc/needrestart")
+NEEDRESTART_CONF_PATH = NEEDRESTART_DIR / "conf.d" / "50-workbench.conf"
+
 #: Where the first version of this backend put the X server: a *user* unit,
 #: before it was found that one cannot run Xorg here (see this module's
 #: docstring). The system unit replaced it, but nothing removed it, and on
@@ -122,6 +128,23 @@ def _write_xorg_conf() -> bool:
     X11_CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
     write_privileged(X11_CONF_PATH, rendered, staged_as="xorg-dummy.conf.staged")
     info(f"wrote {X11_CONF_PATH}")
+    return True
+
+
+def _write_needrestart_conf() -> bool:
+    """Keep needrestart from restarting the X server. Returns whether it changed.
+
+    Skipped on a machine without needrestart: there is nothing to configure,
+    and a deploy tick after it is installed converges this anyway.
+    """
+    if not NEEDRESTART_DIR.is_dir():
+        return False
+    rendered = render_unit("needrestart-workbench.conf.template")
+    if NEEDRESTART_CONF_PATH.is_file() and NEEDRESTART_CONF_PATH.read_text() == rendered:
+        return False
+    NEEDRESTART_CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    write_privileged(NEEDRESTART_CONF_PATH, rendered, staged_as="needrestart-workbench.staged")
+    info(f"wrote {NEEDRESTART_CONF_PATH}, so an upgrade never restarts the render surface")
     return True
 
 
@@ -298,7 +321,8 @@ def converge() -> None:
     """Keep a gaming node's render surface as the repo says, from a deploy tick.
 
     Only the part that can change without ending a session: the configuration
-    file, and the running server's blanking. The unit and the server itself
+    files (the server's own, and needrestart's promise to leave it alone), and
+    the running server's blanking. The unit and the server itself
     are the installer's, because restarting them ends every game on screen.
     Applied on every tick rather than only when the file changed, so a server
     that blanked for any reason - an earlier start, somebody's `xset` - comes
@@ -308,6 +332,7 @@ def converge() -> None:
         return
     remove_stale_user_x11_unit()
     _write_xorg_conf()
+    _write_needrestart_conf()
     if render_session_is_up():
         stop_blanking()
         converge_window_manager()
@@ -378,6 +403,7 @@ def _install_x11_dummy() -> bool:
 
     remove_stale_user_x11_unit()
     _write_xorg_conf()
+    _write_needrestart_conf()
     changed = _write_x11_unit()
     if changed:
         run(["systemctl", "daemon-reload"], privileged=True)

@@ -1,0 +1,13 @@
+# Rendered by install.sh — do not edit; re-run the installer instead.
+#
+# needrestart restarts every service whose libraries an upgrade replaced, and
+# on Ubuntu Server it does so unattended, after unattended-upgrades. Restarting
+# the render surface ends every game drawing on it: the game keeps running and
+# playing sound with no display to draw on, and the stream shows a new, empty
+# one. Found on homebox-node-1 when a gcc library update did exactly that
+# mid-game.
+#
+# So the X server is left for the next reboot, the way needrestart's own
+# defaults already leave every display manager. Perl, read by needrestart;
+# no `$` in the pattern, since Perl would interpolate it as a variable.
+$nrconf{override_rc}{qr(^workbench-x11\.service)} = 0;

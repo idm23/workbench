@@ -8,6 +8,7 @@ already holds itself to for the model server.
 
 import os
 import pwd
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -81,6 +82,53 @@ def test_xorg_conf_is_written_only_when_it_changed(
     target.write_text("rendered content\n")
     render._write_xorg_conf()
     assert written == [target]  # unchanged: no second write
+
+
+def test_needrestart_is_told_to_leave_the_x_server_alone_only_where_it_exists(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unattended upgrade restarted the X server under a running game on
+    homebox-node-1: the game kept playing sound with nowhere to draw."""
+    directory = tmp_path / "needrestart"
+    target = directory / "conf.d" / "50-workbench.conf"
+    monkeypatch.setattr(render, "NEEDRESTART_DIR", directory)
+    monkeypatch.setattr(render, "NEEDRESTART_CONF_PATH", target)
+    monkeypatch.setattr(render, "render_unit", lambda name: "rendered content\n")
+    written = []
+    monkeypatch.setattr(
+        render, "write_privileged", lambda path, content, *, staged_as: written.append(path)
+    )
+
+    assert render._write_needrestart_conf() is False
+    assert written == []  # no needrestart on this machine: nothing to configure
+
+    directory.mkdir()
+    assert render._write_needrestart_conf() is True
+    assert written == [target]
+
+    target.write_text("rendered content\n")
+    assert render._write_needrestart_conf() is False
+    assert written == [target]
+
+
+@pytest.mark.skipif(shutil.which("perl") is None, reason="needrestart's config is Perl")
+def test_the_needrestart_template_exempts_exactly_the_render_surface() -> None:
+    template = Path(__file__).parent.parent / "deploy" / "needrestart-workbench.conf.template"
+    script = (
+        "our %nrconf; do $ARGV[0]; die $@ if $@;"
+        " for my $unit (qw(workbench-x11.service ollama.service)) {"
+        "  my $kept = grep { $unit =~ $_ && !$nrconf{override_rc}{$_} }"
+        "   keys %{$nrconf{override_rc}};"
+        '  print "$unit=", ($kept ? "kept" : "restartable"), "\\n" }'
+    )
+    finished = subprocess.run(
+        ["perl", "-e", script, str(template.resolve())],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert finished.stdout.split() == ["workbench-x11.service=kept", "ollama.service=restartable"]
 
 
 def test_x11_unit_is_written_to_the_system_dir_only_when_changed(
