@@ -70,8 +70,8 @@ X11_UNIT_NAME = "workbench-x11.service"
 #: Where needrestart reads extra configuration. See the template for why the
 #: render surface needs some: an unattended upgrade otherwise restarts the X
 #: server under a running game.
-NEEDRESTART_DIR = Path("/etc/needrestart")
-NEEDRESTART_CONF_PATH = NEEDRESTART_DIR / "conf.d" / "50-workbench.conf"
+NEEDRESTART_DIR = Path("/etc/needrestart/conf.d")
+NEEDRESTART_CONF_PATH = NEEDRESTART_DIR / "50-workbench.conf"
 
 #: Where the first version of this backend put the X server: a *user* unit,
 #: before it was found that one cannot run Xorg here (see this module's
@@ -142,7 +142,6 @@ def _write_needrestart_conf() -> bool:
     rendered = render_unit("needrestart-workbench.conf.template")
     if NEEDRESTART_CONF_PATH.is_file() and NEEDRESTART_CONF_PATH.read_text() == rendered:
         return False
-    NEEDRESTART_CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
     write_privileged(NEEDRESTART_CONF_PATH, rendered, staged_as="needrestart-workbench.staged")
     info(f"wrote {NEEDRESTART_CONF_PATH}, so an upgrade never restarts the render surface")
     return True

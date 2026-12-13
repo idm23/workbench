@@ -89,8 +89,8 @@ def test_needrestart_is_told_to_leave_the_x_server_alone_only_where_it_exists(
 ) -> None:
     """An unattended upgrade restarted the X server under a running game on
     homebox-node-1: the game kept playing sound with nowhere to draw."""
-    directory = tmp_path / "needrestart"
-    target = directory / "conf.d" / "50-workbench.conf"
+    directory = tmp_path / "conf.d"
+    target = directory / "50-workbench.conf"
     monkeypatch.setattr(render, "NEEDRESTART_DIR", directory)
     monkeypatch.setattr(render, "NEEDRESTART_CONF_PATH", target)
     monkeypatch.setattr(render, "render_unit", lambda name: "rendered content\n")
@@ -276,6 +276,7 @@ def test_install_x11_dummy_sets_display_for_the_gaming_user(
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_ensure_xorg_installed", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: None)
+    monkeypatch.setattr(render, "_write_needrestart_conf", lambda: False)
     monkeypatch.setattr(render, "_write_x11_unit", lambda: False)
     monkeypatch.setattr(render, "_enable_system_unit", lambda: True)
     monkeypatch.setattr(render, "stop_blanking", lambda: True)
@@ -297,6 +298,7 @@ def test_install_x11_dummy_skips_display_setup_with_no_gaming_user(
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_ensure_xorg_installed", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: None)
+    monkeypatch.setattr(render, "_write_needrestart_conf", lambda: False)
     monkeypatch.setattr(render, "_write_x11_unit", lambda: False)
     monkeypatch.setattr(render, "_enable_system_unit", lambda: True)
     monkeypatch.setattr(render, "gaming_user", lambda: None)
@@ -379,6 +381,7 @@ def test_converging_applies_no_blanking_to_a_running_server(
     monkeypatch.setattr(render, "render_backend", lambda: X11_DUMMY)
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: False)
+    monkeypatch.setattr(render, "_write_needrestart_conf", lambda: False)
     monkeypatch.setattr(render, "render_session_is_up", lambda: True)
     monkeypatch.setattr(render, "_xset", lambda *args: applied.append(args) or _Xset(""))
     monkeypatch.setattr(
@@ -394,6 +397,7 @@ def test_converging_leaves_a_stopped_server_alone(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(render, "render_backend", lambda: X11_DUMMY)
     monkeypatch.setattr(render, "systemd_is_running", lambda: True)
     monkeypatch.setattr(render, "_write_xorg_conf", lambda: False)
+    monkeypatch.setattr(render, "_write_needrestart_conf", lambda: False)
     monkeypatch.setattr(render, "render_session_is_up", lambda: False)
     monkeypatch.setattr(render, "_xset", lambda *args: pytest.fail("nobody to tell"))
 
