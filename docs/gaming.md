@@ -119,6 +119,34 @@ rather than by you:
 A deploy keeps the unit current and enabled but never restarts Steam, because that would
 end whatever game it is running.
 
+## Playing with a laptop's keyboard and mouse
+
+Some games want a keyboard and mouse, not a controller. From any machine that can `ssh` to
+the gaming node:
+
+```sh
+.venv/bin/python -m workbench.input_share homebox-node-1
+```
+
+A window opens. Click in it and it goes fullscreen and takes the keyboard and mouse: the
+laptop's screen now stands for the television's, pointer position for pointer position.
+**Ctrl+Alt+Shift, held together, gives them back.** The window takes focus rather than
+grabbing the keyboard, so Alt+Tab and Super still reach the laptop and are always a way out.
+
+It sends input only — no picture and no sound. The game is on the television, so this is for
+sitting in front of the television with the laptop on your knee. To play *at* the laptop,
+stream to it instead: a Moonlight client there sends its own keyboard and mouse, and needs
+none of this.
+
+The input skips Moonlight and the client node entirely. One `ssh` connection carries it to
+the gaming node, where a small stdlib script (`input_share/inject.py`, sent as source over
+that same connection, so it needs no deploy) replays it through XTest on the display Sunshine
+is already capturing. The stream to the television carries on unchanged, and the controller
+still works alongside.
+
+Whatever ends the session — the chord, closing the window, the laptop sleeping, the network
+dropping — releases every key and button on the node, so nothing is left held there.
+
 ## Checking it
 
 ```sh
@@ -141,6 +169,7 @@ name you typed into Moonlight, so it says *paired with roth* rather than *1 clie
 | The doctor says Steam or Sunshine is missing | Re-run the install command above |
 | A stream goes black about ten minutes in, and stays black | The X server blanked itself: Xorg's defaults blank after ten idle minutes and a stream sends no local input. The config now turns that off and every deploy tick applies it to the running server; by hand, `DISPLAY=:0 xset s off s noblank -dpms` on the node |
 | Steam never appears on the stream, and the doctor says it has never run | `systemctl --user status workbench-steam` as the gaming user. A node installed before the unit existed needs one more `install.sh` to start it; its first launch is also where the wrapper's acceptance dialog used to stop everything |
+| The television shows only a pointer on black, yet the game's music still plays | The X server was restarted under the game — `journalctl -u workbench-x11` shows when. Once, that was needrestart after a nightly unattended upgrade; the installer now writes `/etc/needrestart/conf.d/50-workbench.conf` to stop it. The game cannot reattach to a new display: `systemctl --user restart workbench-steam` as the gaming user brings Big Picture back, and the game is relaunched from there |
 | Big Picture is a solid black screen | Steam started without `-cef-disable-gpu` — by hand, most likely. Stop it and `systemctl --user start workbench-steam` as the gaming user |
 | A stream connects but shows nothing | `systemctl status workbench-x11` on the node — a system unit, so no `--user`/`-M` needed; no render surface means nothing to capture |
 | Sunshine's prep command does not flip the switch | `systemctl status workbench-gaming` on the node (also a system unit); confirm the polkit rule was granted (`ls /etc/polkit-1/rules.d/`) |
