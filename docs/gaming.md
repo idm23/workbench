@@ -119,6 +119,34 @@ rather than by you:
 A deploy keeps the unit current and enabled but never restarts Steam, because that would
 end whatever game it is running.
 
+## Playing with a laptop's keyboard and mouse
+
+Some games want a keyboard and mouse, not a controller. From any machine that can `ssh` to
+the gaming node:
+
+```sh
+.venv/bin/python -m workbench.input_share homebox-node-1
+```
+
+A window opens. Click in it and it goes fullscreen and takes the keyboard and mouse: the
+laptop's screen now stands for the television's, pointer position for pointer position.
+**Ctrl+Alt+Shift, held together, gives them back.** The window takes focus rather than
+grabbing the keyboard, so Alt+Tab and Super still reach the laptop and are always a way out.
+
+It sends input only — no picture and no sound. The game is on the television, so this is for
+sitting in front of the television with the laptop on your knee. To play *at* the laptop,
+stream to it instead: a Moonlight client there sends its own keyboard and mouse, and needs
+none of this.
+
+The input skips Moonlight and the client node entirely. One `ssh` connection carries it to
+the gaming node, where a small stdlib script (`input_share/inject.py`, sent as source over
+that same connection, so it needs no deploy) replays it through XTest on the display Sunshine
+is already capturing. The stream to the television carries on unchanged, and the controller
+still works alongside.
+
+Whatever ends the session — the chord, closing the window, the laptop sleeping, the network
+dropping — releases every key and button on the node, so nothing is left held there.
+
 ## Checking it
 
 ```sh
