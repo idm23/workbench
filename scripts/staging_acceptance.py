@@ -31,6 +31,7 @@ import httpx
 from workbench.config import github_token, host, instance, port, repo_root, service_name
 from workbench.database.db import get_session_factory
 from workbench.database.models import Project, Run, Task, User
+from workbench.doctor import PAGE_STATUS_TIMEOUT_SECONDS
 from workbench.git.revision import head_revision
 from workbench.logs import BOLD, GREEN, RED, YELLOW, configure_console_logging, paint
 
@@ -45,6 +46,13 @@ REPO_SLUG = "idm23/workbench"
 #: completely different, and because a stalled promotion with everything green
 #: is otherwise a confusing thing to walk into.
 EXIT_NOT_REPORTED = 3
+
+#: How long a page may take before it counts as not rendering. Deliberately
+#: longer than the setup probe the first page after a restart waits on: that
+#: page is allowed to be up to `PAGE_STATUS_TIMEOUT_SECONDS` late by design, and
+#: when the two were equal a cold probe on a busy machine failed "index renders"
+#: on a page that then rendered fine (2acc652, homebox-core, 2026-12-13).
+PAGE_PATIENCE_SECONDS = PAGE_STATUS_TIMEOUT_SECONDS + 15.0
 
 
 @dataclass
@@ -163,7 +171,9 @@ def check_pages_render(results: Results) -> None:
         except httpx.HTTPError:
             return 0
 
-    with httpx.Client(base_url=base, timeout=15.0, follow_redirects=True) as client:
+    with httpx.Client(
+        base_url=base, timeout=PAGE_PATIENCE_SECONDS, follow_redirects=True
+    ) as client:
         results.check("index renders", status_of(client, "/") == 200)
 
         broken = [i for i in user_ids if status_of(client, f"/users/{i}") != 200]
