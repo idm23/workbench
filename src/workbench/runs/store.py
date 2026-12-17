@@ -15,6 +15,7 @@ So each event is its own committed transaction.
 
 import logging
 from datetime import UTC, datetime
+from typing import Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -412,20 +413,56 @@ def report_outcome(db: Session, run: Run, outcome: RunOutcome, detail: str | Non
     return run
 
 
+class Usage(Protocol):
+    """What an attempt that ran can say about itself, however it ended.
+
+    `AgentFinished` and `AgentFailed` both are one: the fields that cannot be
+    reconstructed afterwards, so they are recorded on every ending alike.
+    """
+
+    @property
+    def resume_token(self) -> str | None:
+        """The session to carry on."""
+        ...
+
+    @property
+    def model(self) -> str | None:
+        """The model that did the work."""
+        ...
+
+    @property
+    def total_cost_usd(self) -> float | None:
+        """What it cost, in dollars."""
+        ...
+
+    @property
+    def num_turns(self) -> int | None:
+        """How many turns it took."""
+        ...
+
+
+def _record_usage(run: Run, usage: Usage) -> None:
+    """Write down what the attempt learned, leaving alone what it did not."""
+    if usage.resume_token is not None:
+        run.resume_token = usage.resume_token
+    if usage.model is not None:
+        run.model = usage.model
+    if usage.total_cost_usd is not None:
+        run.total_cost_usd = usage.total_cost_usd
+    if usage.num_turns is not None:
+        run.num_turns = usage.num_turns
+
+
 def finish_run(
     db: Session,
     run: Run,
     status: RunStatus,
     *,
+    usage: Usage | None = None,
     plan: str | None = None,
     summary: str | None = None,
     diffstat: str | None = None,
     error: str | None = None,
-    resume_token: str | None = None,
-    model: str | None = None,
-    total_cost_usd: float | None = None,
-    num_turns: int | None = None,
-    outcome_detail: str | None = None,
     proposed_subtasks: JsonObject | None = None,
     pr_url: str | None = None,
 ) -> Run:
@@ -447,6 +484,9 @@ def finish_run(
         The run.
     status : RunStatus
         How it ended.
+    usage : Usage | None, default None
+        What the attempt spent and the session it leaves: the agent's own
+        outcome, when there is one.
     plan : str | None, default None
         The plan it wrote.
     summary : str | None, default None
@@ -455,16 +495,6 @@ def finish_run(
         What it changed.
     error : str | None, default None
         What went wrong.
-    resume_token : str | None, default None
-        The session to carry on.
-    model : str | None, default None
-        The model that did the work.
-    total_cost_usd : float | None, default None
-        What it cost, in dollars.
-    num_turns : int | None, default None
-        How many turns it took.
-    outcome_detail : str | None, default None
-        What the agent said about its outcome.
     proposed_subtasks : JsonObject | None, default None
         The subtasks its plan proposes.
     pr_url : str | None, default None
@@ -476,6 +506,8 @@ def finish_run(
         The run.
     """
     run.status = status
+    if usage is not None:
+        _record_usage(run, usage)
     if plan is not None:
         run.plan = plan
     if summary is not None:
@@ -484,16 +516,6 @@ def finish_run(
         run.diffstat = diffstat
     if error is not None:
         run.error = error
-    if resume_token is not None:
-        run.resume_token = resume_token
-    if model is not None:
-        run.model = model
-    if total_cost_usd is not None:
-        run.total_cost_usd = total_cost_usd
-    if num_turns is not None:
-        run.num_turns = num_turns
-    if outcome_detail is not None:
-        run.outcome_detail = outcome_detail
     if proposed_subtasks is not None:
         run.proposed_subtasks = proposed_subtasks
     if pr_url is not None:

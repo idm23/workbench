@@ -1,13 +1,14 @@
 """Writing down how a run ended, and what that means for its task."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
 from workbench.agents.protocol import AgentFailed, AgentFinished, AgentUnavailable, SubtaskProposal
 from workbench.database.models import Run, Task
-from workbench.database.states import RunEventKind, RunOutcome, RunPhase, RunStatus, TaskStatus
+from workbench.database.states import RunOutcome, RunPhase, RunStatus, TaskStatus
 from workbench.git.changes import has_commits
 from workbench.jsontypes import JsonObject
 from workbench.runs.choosing import agent_label, parse_agent_choice
@@ -15,8 +16,20 @@ from workbench.runs.driving import Ending, Interrupted
 from workbench.runs.history import latest_execute_run, notice
 from workbench.runs.lifecycle import start_run
 from workbench.runs.publishing import _reviewed_summary, publish, worktree_diffstat
-from workbench.runs.store import append_event, finish_run
+from workbench.runs.store import finish_run
 from workbench.tasks.origin import origin_branch_for
+
+
+@dataclass(frozen=True)
+class Work:
+    """Where a task's work is: its worktree, if it has one, and what it branched from."""
+
+    worktree: Path | None
+    base_branch: str
+
+    def diffstat(self) -> str | None:
+        """What has changed there, or None with nowhere to look."""
+        return worktree_diffstat(self.worktree, self.base_branch) if self.worktree else None
 
 
 def _serialize_subtasks(proposals: Sequence[SubtaskProposal] | None) -> JsonObject | None:
@@ -46,10 +59,7 @@ def _record_conversation(db: Session, run: Run, ending: Ending) -> Run:
                 run,
                 RunStatus.SUCCEEDED,
                 summary=ending.text,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
+                usage=ending,
             )
         case AgentFailed():
             return finish_run(
@@ -57,10 +67,7 @@ def _record_conversation(db: Session, run: Run, ending: Ending) -> Run:
                 run,
                 RunStatus.FAILED,
                 error=ending.message,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
+                usage=ending,
             )
         case AgentUnavailable():
             return finish_run(db, run, RunStatus.FAILED, error=ending.message)
@@ -78,8 +85,7 @@ def _hand_to_reviewer(
     run: Run,
     task: Task,
     reviewer: str,
-    worktree: Path,
-    base_branch: str,
+    work: Work,
     summary: str,
 ) -> None:
     """Start the review of finished work, or publish without one and say so.
@@ -105,7 +111,7 @@ def _hand_to_reviewer(
         f"The review could not start ({started.message}), so the work was published without one.",
     )
     task.status = TaskStatus.DONE
-    url = publish(db, run, task, worktree, base_branch, summary)
+    url = publish(db, run, task, work.worktree, work.base_branch, summary)
     if url:
         run.pr_url = url
         db.commit()
@@ -115,8 +121,7 @@ def _record_review(
     db: Session,
     run: Run,
     task: Task,
-    worktree: Path | None,
-    base_branch: str,
+    work: Work,
     ending: AgentFinished,
 ) -> Run:
     """Act on a review's verdict: publish on approval, otherwise wait for a person.
@@ -126,15 +131,17 @@ def _record_review(
     task blocked, with Send back and Publish anyway offered on the tree — a
     missing verdict is treated as "somebody should look", never as consent.
     """
+    # Without its session: the work's own is the one a later run continues.
+    usage = replace(ending, resume_token=None)
     if ending.verdict == "approve" and not ending.stopped_early:
-        work = latest_execute_run(db, task)
+        worked = latest_execute_run(db, task)
         published = publish(
             db,
             run,
             task,
-            worktree,
-            base_branch,
-            _reviewed_summary(work, run, ending.text, overridden=False),
+            work.worktree,
+            work.base_branch,
+            _reviewed_summary(worked, run, ending.text, overridden=False),
         )
         task.status = TaskStatus.DONE
         return finish_run(
@@ -143,9 +150,7 @@ def _record_review(
             RunStatus.SUCCEEDED,
             summary=ending.text,
             pr_url=published,
-            model=ending.model,
-            total_cost_usd=ending.total_cost_usd,
-            num_turns=ending.num_turns,
+            usage=usage,
         )
     if ending.verdict == "changes":
         notice(db, run, "The review asked for changes, so nothing was published.")
@@ -162,9 +167,117 @@ def _record_review(
         run,
         RunStatus.AWAITING_REVIEW,
         summary=ending.text,
-        model=ending.model,
-        total_cost_usd=ending.total_cost_usd,
-        num_turns=ending.num_turns,
+        usage=usage,
+    )
+
+
+def _record_work(db: Session, run: Run, task: Task, work: Work, ending: AgentFinished) -> Run:
+    """An execute run whose agent had the last word: believe what it reported.
+
+    Three of the outcomes it can report leave the task waiting for a person, with
+    the work so far on its branch. Finishing is `_record_finished`; saying
+    nothing leaves the task as it was.
+    """
+    match run.agent_outcome:
+        case RunOutcome.NEEDS_REPLANNING:
+            return _record_blocked(db, run, task, work, ending, RunStatus.AWAITING_REVIEW)
+        case RunOutcome.NEEDS_ANSWER:
+            # The agent asked something and stopped rather than guessing. This
+            # is a pause, not a failure, and answering resumes the same session
+            # from the task tree. Deliberately no pull request: nobody has said
+            # the work is right, and the question is usually about whether it is.
+            return _record_blocked(db, run, task, work, ending, RunStatus.AWAITING_ANSWER)
+        case RunOutcome.FAILED:
+            error = run.outcome_detail or "The agent reported that this task failed."
+            return _record_blocked(db, run, task, work, ending, RunStatus.FAILED, error=error)
+        case RunOutcome.FINISHED if not ending.stopped_early:
+            return _record_finished(db, run, task, work, ending)
+        case RunOutcome.FINISHED:
+            notice(
+                db,
+                run,
+                "The agent reported finishing, but the run was cut off "
+                "first (e.g. it ran out of turns) — the task's status was "
+                "left unchanged.",
+            )
+        case None:
+            notice(
+                db,
+                run,
+                "The agent did not report an outcome — the task's status was left unchanged.",
+            )
+    return finish_run(
+        db,
+        run,
+        RunStatus.SUCCEEDED,
+        summary=ending.text,
+        diffstat=work.diffstat(),
+        usage=ending,
+    )
+
+
+def _record_blocked(
+    db: Session,
+    run: Run,
+    task: Task,
+    work: Work,
+    ending: AgentFinished,
+    status: RunStatus,
+    *,
+    error: str | None = None,
+) -> Run:
+    """Work that stopped for a person to decide something, kept on its branch."""
+    task.status = TaskStatus.BLOCKED
+    return finish_run(
+        db,
+        run,
+        status,
+        summary=ending.text,
+        error=error,
+        diffstat=work.diffstat(),
+        usage=ending,
+    )
+
+
+def _record_finished(db: Session, run: Run, task: Task, work: Work, ending: AgentFinished) -> Run:
+    """Work the agent said is finished, in a run that was not cut short.
+
+    The only ending that closes a task or opens a pull request. Treating every
+    clean process exit as success would auto-close a task the agent silently
+    left unfinished — hitting the turn limit still yields `AgentFinished` — so
+    both require an explicit report. A run that was cut off, or never said how
+    it went, leaves its commits on the branch for a person to look at.
+    """
+    reviewer = task.project.review_agent
+    if (
+        reviewer
+        and run.phase is RunPhase.EXECUTE
+        and work.worktree is not None
+        and has_commits(work.worktree, work.base_branch) is True
+    ):
+        # The project wants it rechecked before anything is published — so this
+        # run ends without a pull request, and the reviewer's verdict decides
+        # whether one opens.
+        finished = finish_run(
+            db,
+            run,
+            RunStatus.SUCCEEDED,
+            summary=ending.text,
+            diffstat=work.diffstat(),
+            usage=ending,
+        )
+        _hand_to_reviewer(db, finished, task, reviewer, work, ending.text)
+        return finished
+    task.status = TaskStatus.DONE
+    published = publish(db, run, task, work.worktree, work.base_branch, ending.text)
+    return finish_run(
+        db,
+        run,
+        RunStatus.SUCCEEDED,
+        summary=ending.text,
+        pr_url=published,
+        diffstat=work.diffstat(),
+        usage=ending,
     )
 
 
@@ -214,9 +327,7 @@ def record(db: Session, run: Run, ending: Ending) -> Run:
         # Should not happen — only a conversation lacks a task, and that
         # case is handled above — but this function must never raise.
         return finish_run(db, run, RunStatus.FAILED, error=f"Run {run.id} has no task.")
-    base_branch = origin_branch_for(task)
-    worktree = Path(task.worktree_path) if task.worktree_path else None
-
+    work = Work(Path(task.worktree_path) if task.worktree_path else None, origin_branch_for(task))
     match ending:
         case AgentFinished() if run.phase is RunPhase.PLAN:
             return finish_run(
@@ -224,159 +335,29 @@ def record(db: Session, run: Run, ending: Ending) -> Run:
                 run,
                 RunStatus.AWAITING_REVIEW,
                 plan=ending.text,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
+                usage=ending,
                 proposed_subtasks=_serialize_subtasks(ending.proposed_subtasks),
             )
-
         case AgentFinished() if run.phase is RunPhase.REVIEW:
-            return _record_review(db, run, task, worktree, base_branch, ending)
-
-        case AgentFinished() if run.agent_outcome is RunOutcome.NEEDS_REPLANNING:
-            task.status = TaskStatus.BLOCKED
-            return finish_run(
-                db,
-                run,
-                RunStatus.AWAITING_REVIEW,
-                summary=ending.text,
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
-            )
-
-        case AgentFinished() if run.agent_outcome is RunOutcome.NEEDS_ANSWER:
-            # The agent asked something and stopped rather than guessing. The
-            # work so far stays on the branch — this is a pause, not a
-            # failure, and answering resumes the same session from the task
-            # tree. Deliberately no pull request: nobody has said the work is
-            # right, and the question is usually about whether it is.
-            task.status = TaskStatus.BLOCKED
-            return finish_run(
-                db,
-                run,
-                RunStatus.AWAITING_ANSWER,
-                summary=ending.text,
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
-            )
-
-        case AgentFinished() if run.agent_outcome is RunOutcome.FAILED:
-            task.status = TaskStatus.BLOCKED
-            return finish_run(
-                db,
-                run,
-                RunStatus.FAILED,
-                summary=ending.text,
-                error=run.outcome_detail or "The agent reported that this task failed.",
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
-            )
-
+            return _record_review(db, run, task, work, ending)
         case AgentFinished():
-            # Either explicitly "finished", or the agent never called the
-            # outcome API at all. Treating every clean process exit as
-            # success would auto-close a task the agent silently left
-            # unfinished — hitting the turn limit still yields AgentFinished
-            # — so DONE requires an explicit report, and a stopped-early
-            # report is distrusted even when it says "finished".
-            published: str | None = None
-            reviewer = task.project.review_agent
-            if (
-                run.agent_outcome is RunOutcome.FINISHED
-                and not ending.stopped_early
-                and reviewer
-                and run.phase is RunPhase.EXECUTE
-                and worktree is not None
-                and has_commits(worktree, base_branch) is True
-            ):
-                # Finished, and the project wants it rechecked before anything
-                # is published — so this run ends without a pull request, and
-                # the reviewer's verdict decides whether one opens.
-                finished = finish_run(
-                    db,
-                    run,
-                    RunStatus.SUCCEEDED,
-                    summary=ending.text,
-                    diffstat=worktree_diffstat(worktree, base_branch),
-                    resume_token=ending.resume_token,
-                    model=ending.model,
-                    total_cost_usd=ending.total_cost_usd,
-                    num_turns=ending.num_turns,
-                )
-                _hand_to_reviewer(db, finished, task, reviewer, worktree, base_branch, ending.text)
-                return finished
-            if run.agent_outcome is RunOutcome.FINISHED and not ending.stopped_early:
-                task.status = TaskStatus.DONE
-                # Only here. The same standard that is trusted enough to close
-                # a task is the one trusted enough to open a pull request —
-                # a run that was cut off, or never said how it went, leaves
-                # its commits on the branch for a person to look at.
-                published = publish(db, run, task, worktree, base_branch, ending.text)
-            elif run.agent_outcome is RunOutcome.FINISHED:
-                append_event(
-                    db,
-                    run.id,
-                    RunEventKind.NOTICE,
-                    {
-                        "text": "The agent reported finishing, but the run was cut off "
-                        "first (e.g. it ran out of turns) — the task's status was "
-                        "left unchanged."
-                    },
-                )
-            elif run.agent_outcome is None:
-                append_event(
-                    db,
-                    run.id,
-                    RunEventKind.NOTICE,
-                    {
-                        "text": "The agent did not report an outcome — the task's "
-                        "status was left unchanged."
-                    },
-                )
-            return finish_run(
-                db,
-                run,
-                RunStatus.SUCCEEDED,
-                summary=ending.text,
-                pr_url=published,
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
-            )
-
+            return _record_work(db, run, task, work, ending)
         case AgentFailed():
             return finish_run(
                 db,
                 run,
                 RunStatus.FAILED,
                 error=ending.message,
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
-                resume_token=ending.resume_token,
-                model=ending.model,
-                total_cost_usd=ending.total_cost_usd,
-                num_turns=ending.num_turns,
+                diffstat=work.diffstat(),
+                usage=ending,
             )
-
         case AgentUnavailable():
             return finish_run(db, run, RunStatus.FAILED, error=ending.message)
-
         case Interrupted():
             return finish_run(
                 db,
                 run,
                 RunStatus.CANCELLED,
                 error=f"Stopped by {ending.signal_name} before the agent finished.",
-                diffstat=worktree_diffstat(worktree, base_branch) if worktree else None,
+                diffstat=work.diffstat(),
             )

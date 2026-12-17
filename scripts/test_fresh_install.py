@@ -32,6 +32,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from workbench.logs import BOLD, GREEN, RED, configure_console_logging, paint
@@ -150,53 +151,98 @@ NODE_INSTALL_LOG = "/tmp/install-node.log"
 NODE_DEPLOYMENT = "/srv/workbench-node"
 
 
-def _expect(container: str, shell: str, complaint: str) -> None:
-    """Assert a shell condition holds inside the container."""
-    if docker("exec", container, "bash", "-c", shell, check=False) != 0:
-        raise TestFailureError(complaint)
+@dataclass(frozen=True)
+class Container:
+    """The clean machine, and the few ways this test touches it."""
+
+    name: str
+
+    def run(self, shell: str) -> None:
+        """Run something that has to work, with its output on the console."""
+        docker("exec", self.name, "bash", "-c", shell)
+
+    def holds(self, shell: str) -> bool:
+        """Whether a shell condition is true."""
+        return docker("exec", self.name, "bash", "-c", shell, check=False) == 0
+
+    def expect(self, shell: str, complaint: str) -> None:
+        """Fail with the complaint unless a shell condition is true."""
+        if not self.holds(shell):
+            raise TestFailureError(complaint)
+
+    def output(self, shell: str) -> str:
+        """What a command prints."""
+        return docker_quiet("exec", self.name, "bash", "-c", shell)
+
+    def start(self, shell: str) -> None:
+        """Leave something running."""
+        docker("exec", "-d", self.name, "bash", "-c", shell)
+
+    def unpack(self, tarball: bytes, directory: str) -> None:
+        """Unpack a gzipped tar into a directory that may not exist yet."""
+        self.run(f"mkdir -p {directory}")
+        docker_send("exec", "-i", self.name, "tar", "xzf", "-", "-C", directory, data=tarball)
+
+    def install(self, log: str, command: str = "./install.sh") -> str:
+        """Run the installer from the checkout, and return what it said.
+
+        Through `tee` rather than captured, because install.sh's progress is the
+        most useful thing to watch when this fails — and `pipefail` because
+        otherwise the pipeline reports tee's exit code and a failed install
+        sails through as a pass.
+        """
+        self.run(f"set -o pipefail; cd {TARGET} && {command} 2>&1 | tee {log}")
+        return self.output(f"cat {log}")
+
+    def push_keys(self) -> str:
+        """The push notification keys the installer wrote."""
+        return self.output(f"grep VAPID {ENV_FILE} | sort")
 
 
-def run_test(image: str, from_github: bool, container: str) -> None:
+def run_test(image: str, from_github: bool, name: str) -> None:
     """Install Workbench on a clean machine and check that it works."""
+    machine = start_machine(image, name)
+    fetch_source(machine, from_github)
+    step("Running install.sh")
+    said = machine.install(INSTALL_LOG)
+    check_named_steps(said)
+    check_push_keys(machine)
+    keys = machine.push_keys()
+    check_ownership(machine)
+    check_git_identity(machine, said)
+    check_app_works(machine)
+    check_reinstalls(machine, keys)
+    install_a_node(machine)
+
+
+def start_machine(image: str, name: str) -> Container:
+    """A clean container with the tools a fresh Ubuntu does not ship."""
     step(f"Starting a clean {image} container")
-    docker_quiet("run", "-d", "--name", container, image, "sleep", "infinity")
-    logger.info("    %s", container)
+    docker_quiet("run", "-d", "--name", name, image, "sleep", "infinity")
+    logger.info("    %s", name)
 
     step("Installing base tools (what a fresh Ubuntu does not ship)")
-    docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
+    machine = Container(name)
+    machine.run(
         "export DEBIAN_FRONTEND=noninteractive && "
         "apt-get update -qq >/dev/null && "
-        "apt-get install -y -qq curl git ca-certificates >/dev/null",
+        "apt-get install -y -qq curl git ca-certificates >/dev/null"
     )
+    return machine
 
+
+def fetch_source(machine: Container, from_github: bool) -> None:
+    """Put the source where a person would: a clone, or this working tree as one."""
     if from_github:
         step("Cloning from GitHub")
-        docker("exec", container, "git", "clone", "--depth", "1", GITHUB_URL, TARGET)
+        machine.run(f"git clone --depth 1 {GITHUB_URL} {TARGET}")
     else:
         step("Copying the working tree in")
-        docker("exec", container, "mkdir", "-p", TARGET)
-        docker_send(
-            "exec", "-i", container, "tar", "xzf", "-", "-C", TARGET, data=worktree_tarball()
-        )
+        machine.unpack(worktree_tarball(), TARGET)
 
-    step("Running install.sh")
-    # Through `tee` rather than captured, because install.sh's progress is the
-    # most useful thing to watch when this fails — and `pipefail` because
-    # otherwise the pipeline reports tee's exit code and a failed install
-    # sails through as a pass.
-    docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
-        f"set -o pipefail; cd {TARGET} && ./install.sh 2>&1 | tee {INSTALL_LOG}",
-    )
-    install_output = docker_quiet("exec", container, "cat", INSTALL_LOG)
 
+def check_named_steps(said: str) -> None:
+    """The installer names every step that needs a person."""
     step("Confirming the install named the steps it cannot do for you")
     # The reproducibility rule does not promise every step is automatable — it
     # promises none is undiscoverable. Minting the agent's credential needs a
@@ -205,143 +251,120 @@ def run_test(image: str, from_github: bool, container: str) -> None:
     # assertion is the whole of that promise: without it the step silently
     # slips back out of the output and is rediscovered by a failed run, which
     # is exactly how it was found the first time.
-    if "auth login" not in install_output:
+    if "auth login" not in said:
         raise TestFailureError("the install did not tell anyone how to authenticate the agent")
 
     # The same bargain, third instance. Minting a fine-grained PAT is a browser
     # login too, and without it a run commits, pushes, and then opens no pull
     # request while still reporting success — the quietest failure this project
     # has, and the one that cost a debugging session to find.
-    if "personal-access-tokens" not in install_output:
+    if "personal-access-tokens" not in said:
         raise TestFailureError("the install did not say how to get the pull request token")
 
+
+def check_push_keys(machine: Container) -> None:
+    """The installer generates what does not need one."""
     step("Confirming push notification keys were generated")
     # Nothing about a VAPID keypair needs a person, so the reproducibility rule
     # says the installer generates one rather than naming it as a step.
-    _expect(
-        container,
+    machine.expect(
         f"grep -q WORKBENCH_VAPID_PRIVATE_KEY {ENV_FILE}",
         "the install generated no push notification keys",
     )
-    keys_before = docker_quiet("exec", container, "bash", "-c", f"grep VAPID {ENV_FILE} | sort")
 
+
+def check_ownership(machine: Container) -> None:
+    """The deployment is in its own place, owned by its own account."""
     step("Confirming the deployment moved, and belongs to its own account")
-    _expect(container, f"id {ACCOUNT}", "the service account was not created")
-    _expect(
-        container,
+    machine.expect(f"id {ACCOUNT}", "the service account was not created")
+    machine.expect(
         f'test "$(stat -c %U {DEPLOYMENT})" = {ACCOUNT}',
         f"{DEPLOYMENT} is not owned by {ACCOUNT}",
     )
     # The credential directory is the one that fails late when it is wrong: an
     # OAuth token is refreshed periodically, so a root-owned ~/.claude works
     # until the first refresh and then stops.
-    _expect(
-        container,
+    machine.expect(
         f'test "$(stat -c %U:%a /home/{ACCOUNT}/.claude)" = "{ACCOUNT}:700"',
         f"/home/{ACCOUNT}/.claude is not a private directory owned by {ACCOUNT}",
     )
-    _expect(
-        container,
+    machine.expect(
         f"test ! -e {TARGET}/.venv",
         "a virtualenv was built in the checkout the install was about to leave",
     )
 
+
+def check_git_identity(machine: Container, said: str) -> None:
+    """An agent could commit, and the deployer could push."""
     step("Confirming the account can author a commit and has a key to push with")
     # Both are unattended on the server: an agent commits its own work and the
     # deployer pushes. Neither can answer a prompt, so a missing identity or
     # key is not a question — it is a run dying several minutes in, having
     # already done the work.
-    _expect(
-        container,
+    machine.expect(
         f"su -s /bin/bash {ACCOUNT} -c 'git config --global --get user.email'",
         f"{ACCOUNT} has no git identity, so an agent could not commit",
     )
-    _expect(
-        container,
+    machine.expect(
         f"test -f /home/{ACCOUNT}/.ssh/id_ed25519.pub",
         f"{ACCOUNT} has no SSH key, so the deployer could not push",
     )
     # The half a person has to paste. The install cannot authorise a key, so
     # naming it is the whole of the obligation — same bargain as the login.
-    if "ssh-ed25519 " not in install_output:
+    if "ssh-ed25519 " not in said:
         raise TestFailureError("the install did not print the public key to add as a deploy key")
 
+
+def check_app_works(machine: Container) -> None:
+    """The app starts, and passes the smoke test that every deploy runs."""
     step("Starting the app as the service account (no systemd in a container)")
-    docker(
-        "exec",
-        "-d",
-        container,
-        "bash",
-        "-c",
+    machine.start(
         f"su -s /bin/bash {ACCOUNT} -c "
         f"'cd {DEPLOYMENT} && .venv/bin/uvicorn workbench.app:app "
-        "--host 127.0.0.1 --port 8787' >/tmp/uvicorn.log 2>&1",
+        "--host 127.0.0.1 --port 8787' >/tmp/uvicorn.log 2>&1"
     )
 
     step("Smoke testing inside the container")
-    smoke = docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
-        f"cd {DEPLOYMENT} && .venv/bin/python scripts/smoke_test.py",
-        check=False,
-    )
-    if smoke != 0:
+    if not machine.holds(f"cd {DEPLOYMENT} && .venv/bin/python scripts/smoke_test.py"):
         logger.error("\n--- uvicorn log ---")
-        docker("exec", container, "cat", "/tmp/uvicorn.log", check=False)
+        machine.holds("cat /tmp/uvicorn.log")
         raise TestFailureError("smoke test failed")
 
+
+def check_reinstalls(machine: Container, keys: str) -> None:
+    """Installing again, from either place, loses nothing."""
     step("Re-running install.sh from the abandoned checkout (must be harmless)")
     # Somebody will do this: the directory they cloned into is the one they
     # remember. It must hand off to the deployment rather than copy a stale
     # tree over it.
-    docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
-        f"set -o pipefail; cd {TARGET} && ./install.sh 2>&1 | tee {INSTALL_LOG}.rerun",
-    )
-    if "deployment already exists" not in docker_quiet(
-        "exec", container, "cat", f"{INSTALL_LOG}.rerun"
-    ):
+    if "deployment already exists" not in machine.install(f"{INSTALL_LOG}.rerun"):
         raise TestFailureError(
             "re-running the abandoned checkout copied over the deployment instead of "
             "handing off to it"
         )
 
     step("Re-running install.sh from the deployment itself")
-    docker("exec", container, "bash", "-c", f"cd {DEPLOYMENT} && ./install.sh")
+    machine.run(f"cd {DEPLOYMENT} && ./install.sh")
 
     step("Confirming data survived the second install")
-    survived = docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
+    machine.expect(
         "curl -s http://127.0.0.1:8787/ | grep -q smoketest-",
-        check=False,
+        "the user created before the re-install is gone",
     )
-    if survived != 0:
-        raise TestFailureError("the user created before the re-install is gone")
 
     step("Confirming the re-installs left the push keys alone")
     # The one that matters. The public half travels into every subscription a
     # browser makes, so regenerating on a re-install would silently orphan
     # every device already subscribed — they keep the old key, and every push
     # is rejected by a service that has no reason to explain why.
-    keys_after = docker_quiet("exec", container, "bash", "-c", f"grep VAPID {ENV_FILE} | sort")
-    if keys_after != keys_before:
+    if machine.push_keys() != keys:
         raise TestFailureError(
             "re-running the install changed the push keys, orphaning every "
             "device already subscribed"
         )
 
-    install_a_node(container)
 
-
-def install_a_node(container: str) -> None:
+def install_a_node(machine: Container) -> None:
     """The other half of the Jake test: `./install.sh --role=node`.
 
     In the same container as a second deployment — `WORKBENCH_INSTANCE=node`
@@ -356,26 +379,16 @@ def install_a_node(container: str) -> None:
     — because installing units needs the systemd this container has not got.
     """
     step("Installing a node in the same container, as a second deployment")
-    docker(
-        "exec",
-        container,
-        "bash",
-        "-c",
-        f"set -o pipefail; cd {TARGET} && WORKBENCH_INSTANCE=node ./install.sh --role=node "
-        f"2>&1 | tee {NODE_INSTALL_LOG}",
-    )
-    output = docker_quiet("exec", container, "cat", NODE_INSTALL_LOG)
+    output = machine.install(NODE_INSTALL_LOG, "WORKBENCH_INSTANCE=node ./install.sh --role=node")
 
     step("Confirming the node knows what it is")
-    _expect(
-        container,
+    machine.expect(
         f"grep -qx node {NODE_DEPLOYMENT}/data/role",
         "the node install did not record its role",
     )
 
     step("Confirming the node did not migrate a database it has no use for")
-    _expect(
-        container,
+    machine.expect(
         f"test ! -f {NODE_DEPLOYMENT}/data/workbench.db",
         "the node install created a database",
     )

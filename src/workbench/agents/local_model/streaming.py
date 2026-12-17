@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -159,7 +159,7 @@ class TextBuffer:
 
 async def stream_turn(
     client: httpx.AsyncClient, payload: ChatRequest
-) -> AsyncIterator[AgentEvent | AssistantReply]:
+) -> AsyncGenerator[AgentEvent | AssistantReply]:
     """One request to the model: events as they arrive, then the assembled reply.
 
     Shaped like the backend protocol itself — any number of events, then

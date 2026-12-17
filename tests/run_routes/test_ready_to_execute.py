@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from run_routes_support import FakeExecutor, a_finished_run, a_task, plan_awaiting_review
 from sqlalchemy.orm import Session
 
+from workbench.agents.protocol import AgentFinished
 from workbench.database.models import Run
 from workbench.database.states import RunPhase, RunStatus, TaskStatus
 
@@ -155,7 +156,7 @@ def _awaiting_review_plan(session: Session, *, resume_token: str = "session-abc"
         run,
         RunStatus.AWAITING_REVIEW,
         plan="## Plan\n\nDo the thing.",
-        resume_token=resume_token,
+        usage=AgentFinished("", resume_token=resume_token),
     )
     return run
 

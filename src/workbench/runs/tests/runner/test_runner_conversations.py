@@ -239,7 +239,12 @@ def test_a_conversation_resumes_its_own_earlier_session(
 ) -> None:
     """A conversation resumes its own earlier session."""
     first = create_conversation(db, task.project, backend="fake")
-    finish_run(db, first, RunStatus.SUCCEEDED, resume_token="session-from-last-time")
+    finish_run(
+        db,
+        first,
+        RunStatus.SUCCEEDED,
+        usage=AgentFinished("", resume_token="session-from-last-time"),
+    )
     second = create_conversation(db, task.project, backend="fake")
 
     execute(db, second)
@@ -252,7 +257,12 @@ def test_a_conversations_resume_token_is_not_a_tasks(
 ) -> None:
     """Scoped to the project, not shared with — or by — any one task's runs."""
     task_run = create_run(db, task, RunPhase.EXECUTE, backend="fake")
-    finish_run(db, task_run, RunStatus.SUCCEEDED, resume_token="belongs-to-the-task")
+    finish_run(
+        db,
+        task_run,
+        RunStatus.SUCCEEDED,
+        usage=AgentFinished("", resume_token="belongs-to-the-task"),
+    )
 
     assert resume_token_for_project(db, task.project.id, "fake") is None
 
@@ -260,9 +270,9 @@ def test_a_conversations_resume_token_is_not_a_tasks(
 def test_the_most_recent_conversation_token_wins(db: Session, task: Task) -> None:
     """The most recent conversation token wins."""
     first = create_conversation(db, task.project, backend="fake")
-    finish_run(db, first, RunStatus.FAILED, resume_token="older")
+    finish_run(db, first, RunStatus.FAILED, usage=AgentFinished("", resume_token="older"))
     second = create_conversation(db, task.project, backend="fake")
-    finish_run(db, second, RunStatus.SUCCEEDED, resume_token="newer")
+    finish_run(db, second, RunStatus.SUCCEEDED, usage=AgentFinished("", resume_token="newer"))
 
     assert resume_token_for_project(db, task.project.id, "fake") == "newer"
 

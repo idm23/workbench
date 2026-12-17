@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.agents.protocol import AgentFinished
 from workbench.agents.tests.fake import FakeBackend
 from workbench.agents.tests.helpers import text_at
 from workbench.database.models import Run, Task
@@ -35,7 +36,13 @@ def test_an_execute_run_resumes_the_plan_that_preceded_it(
 ) -> None:
     """An execute run resumes the plan that preceded it."""
     plan = create_run(db, task, RunPhase.PLAN, backend="fake")
-    finish_run(db, plan, RunStatus.AWAITING_REVIEW, plan="p", resume_token="session-from-plan")
+    finish_run(
+        db,
+        plan,
+        RunStatus.AWAITING_REVIEW,
+        plan="p",
+        usage=AgentFinished("", resume_token="session-from-plan"),
+    )
     execute_run = create_run(db, task, RunPhase.EXECUTE, backend="fake")
 
     execute(db, execute_run)
@@ -46,7 +53,9 @@ def test_an_execute_run_resumes_the_plan_that_preceded_it(
 def test_a_token_from_another_backend_is_never_reused(db: Session, task: Task) -> None:
     """It is opaque, and means nothing to the backend that did not issue it."""
     other = create_run(db, task, RunPhase.PLAN, backend="something-else")
-    finish_run(db, other, RunStatus.AWAITING_REVIEW, resume_token="not-ours")
+    finish_run(
+        db, other, RunStatus.AWAITING_REVIEW, usage=AgentFinished("", resume_token="not-ours")
+    )
 
     assert resume_token_for(db, task, "fake") is None
 
@@ -54,9 +63,9 @@ def test_a_token_from_another_backend_is_never_reused(db: Session, task: Task) -
 def test_the_most_recent_token_wins(db: Session, task: Task) -> None:
     """The most recent token wins."""
     first = create_run(db, task, RunPhase.PLAN, backend="fake")
-    finish_run(db, first, RunStatus.FAILED, resume_token="older")
+    finish_run(db, first, RunStatus.FAILED, usage=AgentFinished("", resume_token="older"))
     second = create_run(db, task, RunPhase.PLAN, backend="fake")
-    finish_run(db, second, RunStatus.AWAITING_REVIEW, resume_token="newer")
+    finish_run(db, second, RunStatus.AWAITING_REVIEW, usage=AgentFinished("", resume_token="newer"))
 
     assert resume_token_for(db, task, "fake") == "newer"
 

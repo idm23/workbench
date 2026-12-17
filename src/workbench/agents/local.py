@@ -22,31 +22,23 @@ consequences worth knowing before reading on:
   that is read as money.
 """
 
-import httpx
+from contextlib import aclosing
 
-from workbench.agents.local_model.context import ContextWindow, open_conversation, save_transcript
-from workbench.agents.local_model.messages import ChatRequest, tell
+from workbench.agents.local_model.asking import ServedModel
+from workbench.agents.local_model.attempt import Attempt
+from workbench.agents.local_model.calling import PhaseTools
+from workbench.agents.local_model.context import open_conversation
+from workbench.agents.local_model.conversation import Conversation
 from workbench.agents.local_model.server import BACKEND_NAME, http_client, server_status
-from workbench.agents.local_model.streaming import AssistantReply, stream_turn
-from workbench.agents.local_model.tool_calls import head_of, tool_arguments, tool_calls_from_text
-from workbench.agents.local_model.wording import (
-    FINAL_PLAN_TURN,
-    RESEND_TOOL_CALL,
-    UNPARSED_TOOL_CALL,
-    budget_note,
-    nudge_for,
-)
+from workbench.agents.local_model.tool_calls import head_of
 from workbench.agents.protocol import (
     AgentEvent,
-    AgentFailed,
-    AgentFinished,
     AgentRequest,
     AgentStream,
     AgentUnavailable,
     CredentialStatus,
 )
-from workbench.agents.tools import dispatch, tool_names_for, tools_for
-from workbench.agents.toolset.records import PlanSubmitted, ToolContext, ToolResult
+from workbench.agents.toolset.records import ToolContext
 from workbench.config.inference import inference_base_url, local_model
 from workbench.config.service import port
 from workbench.database.states import RunEventKind, RunPhase
@@ -58,24 +50,6 @@ from workbench.database.states import RunEventKind, RunPhase
 MAX_TURNS_PLAN = 40
 MAX_TURNS_EXECUTE = 120
 MAX_TURNS_CONVERSATION = 300
-#: How many times a run that has done nothing is asked to carry on before it
-#: is allowed to end. Bounded rather than absent: a model that will not act is
-#: a model that will not act, and an unbounded nudge is a rate limit spent on
-#: asking the same question.
-MAX_NUDGES = 2
-#: When a run is told how many turns it has left, as a fraction of its cap.
-#:
-#: Nothing told a model its budget, and a capable one does not stop reading on
-#: its own. gpt-oss, given its whole task and its own reasoning back, read the
-#: right files — `app.py`, `activity.py`, `lifecycle.py`, the template, the
-#: route tests — and then kept going until the cap ended the run with no plan,
-#: twice in a row. A person told "twenty left" wraps up; so, it turns out, does
-#: the model.
-BUDGET_NOTICE_FRACTION = 0.5
-#: How many malformed tool calls in a row before this is not going to work.
-#: Small models emit unparseable arguments; they usually recover when told,
-#: and when they do not they do it forever.
-MAX_CONSECUTIVE_TOOL_FAILURES = 4
 
 
 def max_turns(phase: RunPhase) -> int:
@@ -132,23 +106,18 @@ class LocalBackend:
         return server_status()
 
     async def run(self, request: AgentRequest) -> AgentStream:
-        """Drive the loop: ask, run what it asks for, ask again.
+        """Set up the conversation, the tools and the model, and let them talk.
 
-        The turn count, not the wall clock, is what ends a run that is going
-        nowhere — and the two termination cases are deliberately different. A
-        plan run ends when it submits a plan; a working run ends when the
-        model replies without asking for a tool, which is the natural shape of
-        "I am done" and needs no cooperation from a small model beyond
-        stopping.
+        See `local_model.attempt` for the loop itself.
 
         Parameters
         ----------
         request : AgentRequest
             What the run asks for.
 
-        Returns
-        -------
-        AgentStream
+        Yields
+        ------
+        AgentEvent | AgentOutcome
             The run's events, then its outcome.
         """
         phase = request.phase
@@ -174,312 +143,20 @@ class LocalBackend:
             project_id=request.project_id,
             head_at_start=head_of(request.worktree),
         )
-
         opening = open_conversation(request)
-        messages, token = opening.messages, opening.token
         if opening.notice:
             yield AgentEvent(RunEventKind.NOTICE, {"text": opening.notice})
 
-        tools = tools_for(phase)
-        turns = 0
-        answered: str | None = None
-        plan: PlanSubmitted | None = None
-        failures = 0
-        started = False
-        nudges = 0
-        #: Whether the loop ended because the agent stopped, as opposed to
-        #: because it ran out of turns. Tracked rather than inferred: a run
-        #: that stalled, was nudged, and then ground on to the turn limit has
-        #: an `answered` from the stall, and inferring from that would report
-        #: a run cut short as one that chose to stop — which is exactly the
-        #: distinction `stopped_early` exists to make, since the runner
-        #: distrusts a self-reported outcome without it.
-        ended_cleanly = False
-        window = ContextWindow()
-
         async with http_client(base_url) as client:
-            cap = max_turns(phase)
-            notice_at = max(1, int(cap * BUDGET_NOTICE_FRACTION))
-            while turns < cap:
-                turns += 1
-                offered = tools
-                if turns == notice_at and (note := budget_note(phase, cap - turns + 1)):
-                    tell(messages, note)
-                    yield AgentEvent(RunEventKind.NOTICE, {"text": f"Told the model: {note}"})
-                if phase is RunPhase.PLAN and turns == cap and cap > 1:
-                    tell(messages, FINAL_PLAN_TURN)
-                    offered = [t for t in tools if t["function"]["name"] == "submit_plan"]
-                    yield AgentEvent(
-                        RunEventKind.NOTICE,
-                        {"text": "Last planning turn: offering only submit_plan."},
-                    )
-                payload: ChatRequest = {
-                    "model": model,
-                    "messages": messages,
-                    "tools": offered,
-                    "stream": True,
-                    # So the last chunk says how much the server actually read.
-                    "stream_options": {"include_usage": True},
-                }
-
-                reply = AssistantReply()
-                try:
-                    async for item in stream_turn(client, payload):
-                        if isinstance(item, AgentEvent):
-                            yield item
-                        else:
-                            reply = item
-                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                    if not started:
-                        # Nothing was attempted: there is no summary to write,
-                        # no diff to take, and nothing to record but the fact
-                        # that no model answered.
-                        yield AgentUnavailable(f"No model server answered at {base_url}: {exc}")
-                        return
-                    yield AgentFailed(
-                        f"The model server stopped answering: {exc}",
-                        resume_token=token,
-                        model=model,
-                        num_turns=turns,
-                    )
-                    return
-                except httpx.HTTPStatusError as exc:
-                    # A tool call the *server* could not parse, reported as its
-                    # own 500. Ollama does this when a model's call is cut off
-                    # or malformed — seen when a 4k window ran out mid-call —
-                    # and it is the same mistake as arguments that will not
-                    # parse here, so it gets the same treatment: say so, count
-                    # it, try again, rather than ending a run over one turn.
-                    if started and UNPARSED_TOOL_CALL in str(exc):
-                        failures += 1
-                        if failures >= MAX_CONSECUTIVE_TOOL_FAILURES:
-                            yield AgentFailed(
-                                "The model could not form a tool call the server could "
-                                f"parse: {failures} attempts in a row.",
-                                resume_token=token,
-                                model=model,
-                                num_turns=turns,
-                            )
-                            return
-                        yield AgentEvent(
-                            RunEventKind.NOTICE,
-                            {"text": "The server could not parse the model's tool call; retrying."},
-                        )
-                        messages.append({"role": "user", "content": RESEND_TOOL_CALL})
-                        save_transcript(token, messages)
-                        continue
-                    if not started:
-                        yield AgentUnavailable(f"The model server refused the request: {exc}")
-                        return
-                    yield AgentFailed(
-                        f"The model server failed mid-run: {exc}",
-                        resume_token=token,
-                        model=model,
-                        num_turns=turns,
-                    )
-                    return
-                except httpx.HTTPError as exc:
-                    if not started:
-                        yield AgentUnavailable(f"The model server refused the request: {exc}")
-                        return
-                    yield AgentFailed(
-                        f"The model server failed mid-run: {exc}",
-                        resume_token=token,
-                        model=model,
-                        num_turns=turns,
-                    )
-                    return
-
-                started = True
-                model = reply.model or model
-                if dropped := window.check(messages, reply):
-                    yield AgentEvent(RunEventKind.NOTICE, {"text": dropped})
-                window.sent = len(messages)
-
-                if not reply.tool_calls:
-                    # Before believing "no tool calls" means "done", check
-                    # whether it wrote one out as text. See
-                    # `tool_calls_from_text` — this is the single most common
-                    # thing a small model gets wrong.
-                    recovered = tool_calls_from_text(reply.text, set(tool_names_for(phase)))
-                    if recovered:
-                        yield AgentEvent(
-                            RunEventKind.NOTICE,
-                            {
-                                "text": (
-                                    f"The model wrote {len(recovered)} tool call(s) as text "
-                                    "rather than calling them; recovered."
-                                )
-                            },
-                        )
-                        reply.tool_calls = recovered
-                        reply.text = ""
-
-                messages.append(reply.as_message())
-                save_transcript(token, messages)
-
-                if not reply.tool_calls:
-                    answered = reply.text.strip()
-                    nudge = None
-                    if nudges < MAX_NUDGES:
-                        nudge = nudge_for(
-                            phase,
-                            context,
-                            silent=not answered and plan is None and turns < cap,
-                        )
-                    if nudge is not None:
-                        nudges += 1
-                        yield AgentEvent(
-                            RunEventKind.NOTICE,
-                            {"text": f"{nudge.notice} ({nudges}/{MAX_NUDGES})."},
-                        )
-                        messages.append({"role": "user", "content": nudge.message})
-                        save_transcript(token, messages)
-                        continue
-                    if phase is not RunPhase.CONVERSATION:
-                        ended_cleanly = True
-                        break
-                    # A conversation waits for the next thing typed, which is
-                    # the whole point of one. Nothing typed ends it.
-                    if request.inputs is None:
-                        ended_cleanly = True
-                        break
-                    try:
-                        typed = await anext(request.inputs)
-                    except StopAsyncIteration:
-                        ended_cleanly = True
-                        break
-                    messages.append({"role": "user", "content": typed})
-                    save_transcript(token, messages)
-                    continue
-
-                # A small model composes whole scripts: read, edit, commit,
-                # report, all in one message, before any of them has run. The
-                # second real run did exactly that, and its edit was authored
-                # against a file it had not read yet. So the batch stops at the
-                # first failure — every call after one is reasoning from a
-                # result that never happened.
-                batch_failed = False
-                for call in reply.tool_calls:
-                    name = call["function"]["name"]
-                    call_id_early = call.get("id") or f"call_{turns}"
-                    if batch_failed:
-                        skipped = (
-                            f"Not run: {name} was queued behind a call that failed. "
-                            "Look at that result and decide again."
-                        )
-                        yield AgentEvent(
-                            RunEventKind.TOOL_RESULT,
-                            {"id": call_id_early, "text": skipped, "is_error": True},
-                        )
-                        # Still answered, because a tool call with no matching
-                        # result is a malformed conversation to a strict server.
-                        messages.append(
-                            {"role": "tool", "tool_call_id": call_id_early, "content": skipped}
-                        )
-                        continue
-                    arguments = tool_arguments(call)
-                    call_id = call.get("id") or f"call_{turns}"
-
-                    # Logged even when the arguments are unusable: a run that
-                    # went nowhere because the model kept sending broken JSON
-                    # should show what it kept sending.
-                    yield AgentEvent(
-                        RunEventKind.TOOL_USE,
-                        {
-                            "id": call_id,
-                            "name": name,
-                            "input": (
-                                arguments if isinstance(arguments, dict) else {"raw": arguments}
-                            ),
-                        },
-                    )
-                    outcome: PlanSubmitted | ToolResult
-                    if isinstance(arguments, str):
-                        failures += 1
-                        outcome = ToolResult(
-                            "Those arguments were not valid JSON. Send the tool call "
-                            "again with a JSON object matching the schema.",
-                            is_error=True,
-                        )
-                    else:
-                        outcome = dispatch(phase, name, arguments, context)
-                        failed = isinstance(outcome, ToolResult) and outcome.is_error
-                        failures = failures + 1 if failed else 0
-
-                    if isinstance(outcome, PlanSubmitted):
-                        plan = outcome
-                        yield AgentEvent(
-                            RunEventKind.TOOL_RESULT,
-                            {"id": call_id, "text": "Plan submitted.", "is_error": False},
-                        )
-                        break
-
-                    yield AgentEvent(
-                        RunEventKind.TOOL_RESULT,
-                        {"id": call_id, "text": outcome.text, "is_error": outcome.is_error},
-                    )
-                    messages.append(
-                        {"role": "tool", "tool_call_id": call_id, "content": outcome.text}
-                    )
-                    batch_failed = outcome.is_error
-
-                save_transcript(token, messages)
-                if plan is not None:
-                    ended_cleanly = True
-                    break
-                if failures >= MAX_CONSECUTIVE_TOOL_FAILURES:
-                    yield AgentEvent(
-                        RunEventKind.NOTICE,
-                        {"text": f"{failures} tool calls in a row failed; giving up."},
-                    )
-                    yield AgentFailed(
-                        f"The model could not use its tools: {failures} consecutive failed calls.",
-                        resume_token=token,
-                        model=model,
-                        num_turns=turns,
-                    )
-                    return
-
-        stopped_early = not ended_cleanly
-        if stopped_early:
-            yield AgentEvent(
-                RunEventKind.NOTICE,
-                {"text": f"Stopped at the {turns}-turn limit for this phase."},
+            attempt = Attempt(
+                request=request,
+                model=ServedModel(client, base_url),
+                model_name=model,
+                tools=PhaseTools(phase, context),
+                context=context,
+                conversation=Conversation(opening.messages, opening.token),
+                cap=max_turns(phase),
             )
-
-        if phase is RunPhase.PLAN:
-            text = plan.plan if plan else (answered or "")
-            if plan is None and text:
-                # It planned in prose and never called the tool. The plan is
-                # still worth keeping — a person reads it either way — so this
-                # is a notice rather than a failure.
-                yield AgentEvent(
-                    RunEventKind.NOTICE,
-                    {"text": "The model wrote a plan without calling submit_plan."},
-                )
-            if not text:
-                yield AgentFailed(
-                    "The planning run produced no plan.",
-                    resume_token=token,
-                    model=model,
-                    num_turns=turns,
-                )
-                return
-            yield AgentFinished(
-                text=text,
-                resume_token=token,
-                model=model,
-                num_turns=turns,
-                proposed_subtasks=plan.subtasks if plan else [],
-                stopped_early=stopped_early,
-            )
-            return
-
-        yield AgentFinished(
-            text=answered or "",
-            resume_token=token,
-            model=model,
-            num_turns=turns,
-            stopped_early=stopped_early,
-        )
+            async with aclosing(attempt.run()) as events:
+                async for item in events:
+                    yield item

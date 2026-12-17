@@ -10,6 +10,7 @@ rather than how it is rendered.
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.agents.protocol import AgentFinished
 from workbench.database.models import Project, Run, Task, User
 from workbench.database.states import RunPhase, RunStatus
 from workbench.runs.activity import activity_by_task, discussable_by_task
@@ -28,7 +29,7 @@ def plan(
     `finish_run` always stamps `finished_at`."""
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
     if status is not RunStatus.QUEUED:
-        finish_run(db, run, status, resume_token=resume_token, plan=plan)
+        finish_run(db, run, status, usage=AgentFinished("", resume_token=resume_token), plan=plan)
     return run
 
 

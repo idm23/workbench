@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.agents.protocol import AgentFinished
 from workbench.database.base import Base
 from workbench.database.db import make_engine
 from workbench.database.models import Project, Run, RunEvent, Task, User
@@ -247,7 +248,7 @@ def test_continuing_a_run_never_moves_it(
     task = db.query(Task).filter_by(project_id=project.id).first()
     assert task is not None
     source = create_run(db, task, RunPhase.EXECUTE, backend="claude")
-    finish_run(db, source, RunStatus.SUCCEEDED, resume_token="session-abc")
+    finish_run(db, source, RunStatus.SUCCEEDED, usage=AgentFinished("", resume_token="session-abc"))
 
     monkeypatch.setattr(lifecycle, "_launch", lambda db, run, executor: run)
     continued = continue_run(db, source, message="carry on")

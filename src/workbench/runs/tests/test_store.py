@@ -7,6 +7,7 @@ module and their behaviour is pinned here rather than in any one caller.
 
 from sqlalchemy.orm import Session
 
+from workbench.agents.protocol import AgentFailed
 from workbench.database.models import Run, RunEvent, Task
 from workbench.database.states import RunEventKind, RunOutcome, RunPhase, RunStatus
 from workbench.runs.store import (
@@ -116,9 +117,7 @@ def test_a_partial_failure_still_records_what_it_learned(db: Session, run: Run) 
         run,
         RunStatus.FAILED,
         error="crashed",
-        resume_token="session-abc",
-        total_cost_usd=0.12,
-        num_turns=9,
+        usage=AgentFailed("crashed", resume_token="session-abc", total_cost_usd=0.12, num_turns=9),
     )
 
     assert run.resume_token == "session-abc"
