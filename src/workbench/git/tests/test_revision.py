@@ -15,6 +15,7 @@ from workbench.git.revision import UNKNOWN, head_revision
 
 
 def git(path: Path, *args: str) -> str:
+    """Run git in a directory, and return what it printed."""
     return subprocess.run(
         ["git", *args], cwd=path, check=True, capture_output=True, text=True
     ).stdout.strip()
@@ -36,10 +37,12 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_reports_the_current_commit(checkout: Path) -> None:
+    """The revision is the commit the checkout is on."""
     assert head_revision(short=False) == git(checkout, "rev-parse", "HEAD")
 
 
 def test_short_is_the_default_and_is_a_prefix(checkout: Path) -> None:
+    """The revision is short unless asked otherwise, and begins the full one."""
     full = git(checkout, "rev-parse", "HEAD")
 
     assert head_revision() == git(checkout, "rev-parse", "--short", "HEAD")

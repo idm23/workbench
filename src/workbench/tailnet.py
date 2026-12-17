@@ -145,11 +145,23 @@ class TailnetStatus:
 
     @property
     def running(self) -> bool:
+        """Whether the daemon is connected."""
         return self.backend_state == "Running"
 
 
 def cli(socket: Path | None) -> list[str]:
-    """The `tailscale` argv prefix for one daemon."""
+    """The `tailscale` argv prefix for one daemon.
+
+    Parameters
+    ----------
+    socket : Path | None
+        Where `tailscaled` listens; the usual places when omitted.
+
+    Returns
+    -------
+    list[str]
+        The start of the command.
+    """
     return ["tailscale", *([f"--socket={socket}"] if socket else [])]
 
 
@@ -158,6 +170,16 @@ def read_status(socket: Path | None = None) -> TailnetStatus | str:
 
     `status --json` exits non-zero when logged out while still printing a
     usable document, so the verdict comes from the output.
+
+    Parameters
+    ----------
+    socket : Path | None, default None
+        Where `tailscaled` listens; the usual places when omitted.
+
+    Returns
+    -------
+    TailnetStatus | str
+        What it said, or why it did not answer.
     """
     try:
         probe = subprocess.run(
@@ -181,6 +203,18 @@ def read_status(socket: Path | None = None) -> TailnetStatus | str:
 
 
 def parse_status(document: JsonObject) -> TailnetStatus:
+    """A daemon's report, as the parts of it Workbench uses.
+
+    Parameters
+    ----------
+    document : JsonObject
+        The report.
+
+    Returns
+    -------
+    TailnetStatus
+        The status.
+    """
     me = json_object(document.get("Self"))
     tailnet = json_object(document.get("CurrentTailnet")).get("Name")
     peers = {
@@ -235,7 +269,24 @@ def tag() -> str:
 def up_command(
     key: str, *, socket: Path | None = None, hostname: str | None = None, ssh: bool = True
 ) -> list[str]:
-    """The `tailscale up` that joins with a key. The key is the one secret in it."""
+    """The `tailscale up` that joins with a key. The key is the one secret in it.
+
+    Parameters
+    ----------
+    key : str
+        The key.
+    socket : Path | None, default None
+        Where `tailscaled` listens; the usual places when omitted.
+    hostname : str | None, default None
+        What to call this machine, if not its own name.
+    ssh : bool, default True
+        Whether Tailscale SSH is wanted.
+
+    Returns
+    -------
+    list[str]
+        The command.
+    """
     return [
         *cli(socket),
         "up",
@@ -249,7 +300,22 @@ def up_command(
 def login_command(
     *, socket: Path | None = None, hostname: str | None = None, ssh: bool = True
 ) -> str:
-    """The browser-login command, for a machine given no key. Shown, never run."""
+    """The browser-login command, for a machine given no key. Shown, never run.
+
+    Parameters
+    ----------
+    socket : Path | None, default None
+        Where `tailscaled` listens; the usual places when omitted.
+    hostname : str | None, default None
+        What to call this machine, if not its own name.
+    ssh : bool, default True
+        Whether Tailscale SSH is wanted.
+
+    Returns
+    -------
+    str
+        The command.
+    """
     prefix = "" if socket else "sudo "
     argv = [
         *cli(socket),
@@ -274,7 +340,24 @@ class NotJoined:
 def join(
     key: str, *, socket: Path | None = None, hostname: str | None = None, ssh: bool = True
 ) -> Joined | NotJoined:
-    """Spend the key. Never raises, never echoes the key back."""
+    """Spend the key. Never raises, never echoes the key back.
+
+    Parameters
+    ----------
+    key : str
+        The key.
+    socket : Path | None, default None
+        Where `tailscaled` listens; the usual places when omitted.
+    hostname : str | None, default None
+        What to call this machine, if not its own name.
+    ssh : bool, default True
+        Whether Tailscale SSH is wanted.
+
+    Returns
+    -------
+    Joined | NotJoined
+        Whether it joined, or why not.
+    """
     try:
         result = subprocess.run(
             up_command(key, socket=socket, hostname=hostname, ssh=ssh),

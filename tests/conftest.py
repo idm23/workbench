@@ -2,8 +2,8 @@
 
 Both of these exist because a test reached out and touched the machine it was
 running on. Module-scoped fixtures could not have stopped it: the call was in
-`test_units.py`, and the fixture that would have caught it was in
-`test_deploy.py`.
+`tests/units`, and the fixture that would have caught it was in
+`tests/deploy`.
 """
 
 from pathlib import Path
@@ -40,10 +40,10 @@ def no_service_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
     machine, and that is worth two lines to make impossible rather than
     unlikely.
 
-    Tests that mean to exercise the restart patch `deploy._run` instead, which
+    Tests that mean to exercise the restart patch `rollout.commands.run_step` instead, which
     is below this.
     """
     monkeypatch.setattr(
-        "workbench.deploy.restart_service",
+        "workbench.rollout.web_service.restart_service",
         lambda: pytest.fail("a test tried to restart a real service"),
     )

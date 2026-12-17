@@ -17,17 +17,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-from workbench.config import repo_root
+from workbench.config.paths import repo_root
 
 #: Every SDK a backend might reach for. A new backend adds its distribution
 #: here at the same time it adds its module below.
 VENDOR_PACKAGES = frozenset({"claude_agent_sdk", "anthropic", "openai"})
 
-#: The one file allowed to import them, relative to the package root.
+#: The one adapter allowed to import them, relative to the package root: its
+#: entry point, and the package holding its parts.
 ADAPTER = Path("agents/claude.py")
+ADAPTER_PARTS = Path("agents/claude_sdk")
 
 
 def package_root() -> Path:
+    """The directory holding Workbench's source."""
     return repo_root() / "src" / "workbench"
 
 
@@ -50,6 +53,7 @@ def imported_top_level_modules(source: Path) -> set[str]:
 
 
 def test_only_the_adapter_imports_an_agent_sdk() -> None:
+    """No module outside the adapter imports an agent SDK."""
     root = package_root()
     offenders = {
         path.relative_to(root).as_posix(): sorted(
@@ -57,6 +61,7 @@ def test_only_the_adapter_imports_an_agent_sdk() -> None:
         )
         for path in sorted(root.rglob("*.py"))
         if path.relative_to(root) != ADAPTER
+        and path.parent.relative_to(root) != ADAPTER_PARTS
         and "tests" not in path.relative_to(root).parts
         and imported_top_level_modules(path) & VENDOR_PACKAGES
     }

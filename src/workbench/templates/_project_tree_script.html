@@ -1,0 +1,76 @@
+<script>
+  // Collapsing a parent hides its whole subtree — the contiguous run of
+  // later <li>s at a greater depth, since `flatten()` renders the tree
+  // depth-first. Expanding only reveals direct children: a grandchild
+  // collapsed on its own stays collapsed rather than an ancestor's toggle
+  // forcing it back open.
+  //
+  // Listened for on the document rather than the tree, because the tree is
+  // replaced whenever the poll below finds it stale.
+  function setExpanded(toggle, expanded) {
+    var item = toggle.closest("li");
+    var depth = Number(item.dataset.depth);
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    toggle.setAttribute("aria-label", expanded ? "Collapse subtasks" : "Expand subtasks");
+
+    var skipBelow = null;
+    var sibling = item.nextElementSibling;
+    while (sibling && Number(sibling.dataset.depth) > depth) {
+      var siblingDepth = Number(sibling.dataset.depth);
+      if (!expanded) {
+        sibling.hidden = true;
+      } else if (skipBelow !== null && siblingDepth > skipBelow) {
+        // Left as-is: still under a nested toggle that is its own
+        // "collapsed", which this ancestor's expansion does not override.
+      } else {
+        skipBelow = null;
+        sibling.hidden = false;
+        var innerToggle = sibling.querySelector(".twist");
+        if (innerToggle && innerToggle.getAttribute("aria-expanded") === "false") {
+          skipBelow = siblingDepth;
+        }
+      }
+      sibling = sibling.nextElementSibling;
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var toggle = event.target.closest("#task-tree .twist");
+    if (toggle) setExpanded(toggle, toggle.getAttribute("aria-expanded") === "false");
+  });
+</script>
+{# Rendered whether or not anything is discussable yet: a swapped-in tree can
+   bring the first Discuss button with it. #}
+  {# One dialog for the whole page, pointed at whichever run opened it. The
+     run page has the same dialog with a fixed action, because there is only
+     ever one run there; here the action is set on the way in. #}
+  <dialog id="discuss-dialog">
+    <form method="post" id="discuss-form">
+      <label for="discuss-message">Say something to the agent</label>
+      <textarea id="discuss-message" name="message" rows="4" required
+                placeholder="Feedback on the plan, or anything else…"></textarea>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" id="discuss-cancel">Cancel</button>
+        <button type="submit">Send</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    (function () {
+      var dialog = document.getElementById("discuss-dialog");
+      var form = document.getElementById("discuss-form");
+      // Delegated, for the same reason as the collapse toggles above.
+      document.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-open-discuss]");
+        if (!button) return;
+        var menu = button.closest("[popover]");
+        if (menu) menu.hidePopover();
+        form.action = "/runs/" + button.dataset.run + "/continue";
+        document.getElementById("discuss-message").value = "";
+        dialog.showModal();
+      });
+      document.getElementById("discuss-cancel").addEventListener("click", function () {
+        dialog.close();
+      });
+    })();
+  </script>

@@ -6,7 +6,7 @@ switch, driven by `workbench-gaming.service` and, in practice, by Sunshine's
 `global_prep_cmd` on either side of a stream.
 
 **It is an optimisation, not the mechanism.** What actually stops the head
-dispatching a run here is `install_node.capabilities()`, which withdraws
+dispatching a run here is `node.registration.capabilities()`, which withdraws
 `inference` whenever the model server is not answering — derived from state, so
 the deploy timer's five-minute re-registration agrees with it instead of
 clobbering it. Without this module the head would still notice, within five
@@ -25,9 +25,9 @@ import sys
 import time
 from collections.abc import Sequence
 
-from workbench.config import inference_base_url
-from workbench.install_node import _endpoint_answers, register_with_head
+from workbench.config.inference import inference_base_url
 from workbench.logs import configure_console_logging
+from workbench.node import inference, registration
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def _wait_until(serving: bool) -> bool:
     """Wait for the model server to reach a state, or give up saying so."""
     deadline = time.monotonic() + SETTLE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        if _endpoint_answers() is serving:
+        if inference.endpoint_answers() is serving:
             return True
         time.sleep(SETTLE_INTERVAL_SECONDS)
     return False
@@ -100,7 +100,7 @@ def start() -> int:
             SETTLE_TIMEOUT_SECONDS,
         )
 
-    register_with_head()
+    registration.register_with_head()
     return 0
 
 
@@ -124,11 +124,23 @@ def stop() -> int:
     # Either way. A registration that says "still not serving" is the useful
     # thing to send, because the alternative is a head that believes the node
     # recovered and sends it the next run.
-    register_with_head()
+    registration.register_with_head()
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Take the GPU or give it back, as the command line says.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None, default None
+        The command line, without the program's name.
+
+    Returns
+    -------
+    int
+        The exit code.
+    """
     configure_console_logging()
     parser = argparse.ArgumentParser(
         prog="python -m workbench.gaming",

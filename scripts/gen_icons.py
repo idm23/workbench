@@ -82,6 +82,16 @@ def render_master(size: int) -> list[list[RGB]]:
     against every shape — the shapes are a small fraction of the canvas, and
     at the 1024x1024 master size used below, scanning the whole canvas per
     shape would be needlessly slow in pure Python.
+
+    Parameters
+    ----------
+    size : int
+        The canvas's side, in pixels.
+
+    Returns
+    -------
+    list[list[RGB]]
+        Rows of pixels.
     """
     scale = size / 100
     pixels: list[list[RGB]] = [[BG] * size for _ in range(size)]
@@ -104,7 +114,22 @@ def render_master(size: int) -> list[list[RGB]]:
 
 def downsample(pixels: list[list[RGB]], src_size: int, dst_size: int) -> list[list[RGB]]:
     """Box-filter downsample: for a flat-color source this is what produces
-    anti-aliased edges without any imaging library."""
+    anti-aliased edges without any imaging library.
+
+    Parameters
+    ----------
+    pixels : list[list[RGB]]
+        The larger image.
+    src_size : int
+        Its side, in pixels.
+    dst_size : int
+        The side wanted, in pixels.
+
+    Returns
+    -------
+    list[list[RGB]]
+        Rows of pixels, `dst_size` on a side.
+    """
     if src_size == dst_size:
         return pixels
     out: list[list[RGB]] = [[BG] * dst_size for _ in range(dst_size)]
@@ -130,7 +155,17 @@ def downsample(pixels: list[list[RGB]], src_size: int, dst_size: int) -> list[li
 
 def write_png(path: Path, pixels: Sequence[Sequence[RGB]], size: int) -> None:
     """Minimal, dependency-free 8-bit truecolor PNG encoder — just enough to
-    write a flat-shaded icon, not a general-purpose one."""
+    write a flat-shaded icon, not a general-purpose one.
+
+    Parameters
+    ----------
+    path : Path
+        The file to write.
+    pixels : Sequence[Sequence[RGB]]
+        Rows of pixels.
+    size : int
+        The image's side, in pixels.
+    """
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
@@ -149,6 +184,14 @@ def write_png(path: Path, pixels: Sequence[Sequence[RGB]], size: int) -> None:
 
 
 def write_svg(path: Path) -> None:
+    """Write the icon as an SVG, from the same polygons the PNGs are drawn from.
+
+    Parameters
+    ----------
+    path : Path
+        The file to write.
+    """
+
     def hexc(c: RGB) -> str:
         r, g, b = c
         return f"#{r:02x}{g:02x}{b:02x}"
@@ -168,6 +211,7 @@ def write_svg(path: Path) -> None:
 
 
 def main() -> None:
+    """Write every icon: the PNGs at each size, and the SVG."""
     configure_console_logging()
     ICONS_DIR.mkdir(parents=True, exist_ok=True)
 

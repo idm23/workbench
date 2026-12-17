@@ -34,10 +34,33 @@ class Results:
     failures: list[str] = field(default_factory=list)
 
     def record_pass(self, description: str) -> None:
+        """Count a check that passed, and say so.
+
+        Parameters
+        ----------
+        description : str
+            What is being checked.
+        """
         logger.info("  %s   %s", paint(GREEN, "ok"), description)
         self.passed += 1
 
     def check(self, description: str, expected: str, actual: str) -> bool:
+        """Check that a page holds what it should.
+
+        Parameters
+        ----------
+        description : str
+            What is being checked.
+        expected : str
+            Text that must be in the page.
+        actual : str
+            The page.
+
+        Returns
+        -------
+        bool
+            Whether it was there.
+        """
         if expected in actual:
             self.record_pass(description)
             return True
@@ -53,6 +76,20 @@ class Results:
 
         Deletion can only be verified this way: a page rendering successfully
         proves nothing if the row is still on it.
+
+        Parameters
+        ----------
+        description : str
+            What is being checked.
+        unwanted : str
+            Text that must not be in the page.
+        actual : str
+            The page.
+
+        Returns
+        -------
+        bool
+            Whether it was gone.
         """
         if unwanted not in actual:
             self.record_pass(description)
@@ -63,6 +100,13 @@ class Results:
         return False
 
     def note(self, message: str) -> None:
+        """Say something that is neither a pass nor a failure.
+
+        Parameters
+        ----------
+        message : str
+            What to say.
+        """
         logger.warning("  %s %s", paint(YELLOW, "note"), message)
 
 
@@ -72,6 +116,16 @@ def wait_until_healthy(client: httpx.Client) -> bool:
     Returns whether it ever answered, so the caller can record an unreachable
     service as a failed check instead of walking into a connection error on the
     next request.
+
+    Parameters
+    ----------
+    client : httpx.Client
+        A client for the app.
+
+    Returns
+    -------
+    bool
+        Whether it ever answered.
     """
     deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -85,6 +139,18 @@ def wait_until_healthy(client: httpx.Client) -> bool:
 
 
 def run(base_url: str) -> Results:
+    """Drive the app through adding, changing and deleting everything a person can.
+
+    Parameters
+    ----------
+    base_url : str
+        Where the app is.
+
+    Returns
+    -------
+    Results
+        What passed and what failed.
+    """
     results = Results()
     user_name = f"smoketest-{int(time.time())}"
 
@@ -211,6 +277,13 @@ def _check_tasks(client: httpx.Client, results: Results) -> None:
 
 
 def main() -> int:
+    """Run the smoke test against the app the command line names.
+
+    Returns
+    -------
+    int
+        0 if every check passed, otherwise 1.
+    """
     configure_console_logging()
 
     # __doc__ is None under `python -OO`; argparse accepts None, so pass it

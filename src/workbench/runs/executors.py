@@ -24,13 +24,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from workbench.config import (
-    DEFAULT_EXECUTOR,
-    SYSTEMD_EXECUTOR,
-    default_executor,
-    repo_root,
-    run_unit_name,
-)
+from workbench.config.paths import repo_root
+from workbench.config.runs import DEFAULT_EXECUTOR, SYSTEMD_EXECUTOR, default_executor
+from workbench.config.service import run_unit_name
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +75,9 @@ class Executor(Protocol):
         """
         ...
 
-    def start(self, run_id: int) -> StartResult: ...
+    def start(self, run_id: int) -> StartResult:
+        """Start a run's job."""
+        ...
 
     def cancel(self, handle: str) -> bool:
         """Ask it to stop. True if the request was accepted.
@@ -127,10 +125,22 @@ class SystemdUnitExecutor:
 
     @property
     def name(self) -> str:
+        """What a run's row calls this executor."""
         return SYSTEMD_EXECUTOR
 
     def planned_handle(self, run_id: int) -> str:
-        """A unit's name is derived from the run id, so it is known before the unit exists."""
+        """A unit's name is derived from the run id, so it is known before the unit exists.
+
+        Parameters
+        ----------
+        run_id : int
+            The run.
+
+        Returns
+        -------
+        str
+            The unit's name.
+        """
         return run_unit_name(run_id)
 
     def _systemctl(self, *args: str) -> subprocess.CompletedProcess[str] | None:
@@ -147,6 +157,18 @@ class SystemdUnitExecutor:
             return None
 
     def start(self, run_id: int) -> StartResult:
+        """Start the run's unit.
+
+        Parameters
+        ----------
+        run_id : int
+            The run.
+
+        Returns
+        -------
+        StartResult
+            The unit, or why it did not start.
+        """
         unit = run_unit_name(run_id)
         # --no-block: the call returns once systemd has accepted the job, not
         # once the agent has finished. A run lasts minutes and this is called
@@ -160,10 +182,34 @@ class SystemdUnitExecutor:
         return Started(unit)
 
     def cancel(self, handle: str) -> bool:
+        """Ask the run's unit to stop.
+
+        Parameters
+        ----------
+        handle : str
+            What the executor called the run's job.
+
+        Returns
+        -------
+        bool
+            Whether systemd took the request.
+        """
         result = self._systemctl("stop", "--no-block", handle)
         return result is not None and result.returncode == 0
 
     def is_running(self, handle: str) -> bool:
+        """Whether the run's unit is running, starting or reloading.
+
+        Parameters
+        ----------
+        handle : str
+            What the executor called the run's job.
+
+        Returns
+        -------
+        bool
+            Whether it is.
+        """
         result = self._systemctl("is-active", handle)
         if result is None:
             return False
@@ -184,13 +230,37 @@ class LocalProcessExecutor:
 
     @property
     def name(self) -> str:
+        """What a run's row calls this executor."""
         return DEFAULT_EXECUTOR
 
     def planned_handle(self, run_id: int) -> str:
-        """A pid cannot be known in advance: `start` records the real one."""
+        """A pid cannot be known in advance: `start` records the real one.
+
+        Parameters
+        ----------
+        run_id : int
+            The run.
+
+        Returns
+        -------
+        str
+            An empty handle, for now.
+        """
         return ""
 
     def start(self, run_id: int) -> StartResult:
+        """Start the run as a process of its own.
+
+        Parameters
+        ----------
+        run_id : int
+            The run.
+
+        Returns
+        -------
+        StartResult
+            The process, or why it did not start.
+        """
         try:
             process = subprocess.Popen(
                 [_python(), "-m", "workbench.runs.runner", str(run_id)],
@@ -214,6 +284,18 @@ class LocalProcessExecutor:
             return None
 
     def cancel(self, handle: str) -> bool:
+        """Ask the run's process to stop.
+
+        Parameters
+        ----------
+        handle : str
+            What the executor called the run's job.
+
+        Returns
+        -------
+        bool
+            Whether there was a process to ask.
+        """
         pid = self._pid(handle)
         if pid is None:
             return False
@@ -224,6 +306,18 @@ class LocalProcessExecutor:
         return True
 
     def is_running(self, handle: str) -> bool:
+        """Whether the run's process is still alive.
+
+        Parameters
+        ----------
+        handle : str
+            What the executor called the run's job.
+
+        Returns
+        -------
+        bool
+            Whether it is.
+        """
         pid = self._pid(handle)
         if pid is None:
             return False
@@ -258,6 +352,7 @@ class UnknownExecutor:
 
     @property
     def message(self) -> str:
+        """What to tell a person, with the names that would have worked."""
         known = ", ".join(self.available) or "none"
         return f"No executor named {self.name!r}. Available: {known}."
 
@@ -269,6 +364,7 @@ _EXECUTORS = {
 
 
 def available_executors() -> tuple[str, ...]:
+    """Every executor's name, sorted."""
     return tuple(sorted(_EXECUTORS))
 
 
@@ -279,6 +375,16 @@ def get_executor(name: str | None = None) -> Executor | UnknownExecutor:
     a child process in a container — which is what starting a new run wants.
     Reading it back from a row passes the recorded name instead, so a run that
     ran as a unit is still cancelled as one after the default changes.
+
+    Parameters
+    ----------
+    name : str | None, default None
+        The executor's name, or `None` for this machine's default.
+
+    Returns
+    -------
+    Executor | UnknownExecutor
+        The executor, or the name nobody knows.
     """
     resolved = (name or default_executor()).strip()
     implementation = _EXECUTORS.get(resolved)

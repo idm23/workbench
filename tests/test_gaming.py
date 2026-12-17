@@ -14,6 +14,7 @@ from typing import Never
 import pytest
 
 from workbench import gaming
+from workbench.node import inference, registration
 
 
 @dataclass
@@ -29,6 +30,7 @@ class Switch:
 
 @pytest.fixture
 def switch(monkeypatch: pytest.MonkeyPatch) -> Switch:
+    """The GPU switch, with systemd and the model server played by a stand-in."""
     state = Switch()
 
     def systemctl(*arguments: str) -> bool:
@@ -43,8 +45,8 @@ def switch(monkeypatch: pytest.MonkeyPatch) -> Switch:
         state.registered += 1
 
     monkeypatch.setattr(gaming, "_systemctl", systemctl)
-    monkeypatch.setattr(gaming, "_endpoint_answers", lambda *a, **k: state.serving)
-    monkeypatch.setattr(gaming, "register_with_head", registered)
+    monkeypatch.setattr(inference, "endpoint_answers", lambda *a, **k: state.serving)
+    monkeypatch.setattr(registration, "register_with_head", registered)
     return state
 
 
@@ -59,6 +61,7 @@ def test_starting_stops_the_model_server_then_tells_the_head(switch: Switch) -> 
 
 
 def test_stopping_starts_the_model_server_and_tells_the_head(switch: Switch) -> None:
+    """Giving the GPU back starts the model server and tells the head."""
     switch.serving = False
 
     assert gaming.stop() == 0
@@ -74,8 +77,8 @@ def test_a_server_that_will_not_let_go_is_a_warning_not_a_failure(
     """The game launches on a card with a model still on it — degraded, and
     better than refusing to start the game at all."""
     monkeypatch.setattr(gaming, "_systemctl", lambda *a: False)
-    monkeypatch.setattr(gaming, "_endpoint_answers", lambda *a, **k: True)
-    monkeypatch.setattr(gaming, "register_with_head", lambda: None)
+    monkeypatch.setattr(inference, "endpoint_answers", lambda *a, **k: True)
+    monkeypatch.setattr(registration, "register_with_head", lambda: None)
     monkeypatch.setattr(gaming, "SETTLE_TIMEOUT_SECONDS", 0.01)
 
     with caplog.at_level("WARNING"):
@@ -92,8 +95,8 @@ def test_a_server_that_does_not_come_back_still_registers(
     would send it the next run."""
     registered = []
     monkeypatch.setattr(gaming, "_systemctl", lambda *a: True)
-    monkeypatch.setattr(gaming, "_endpoint_answers", lambda *a, **k: False)
-    monkeypatch.setattr(gaming, "register_with_head", lambda: registered.append(1))
+    monkeypatch.setattr(inference, "endpoint_answers", lambda *a, **k: False)
+    monkeypatch.setattr(registration, "register_with_head", lambda: registered.append(1))
     monkeypatch.setattr(gaming, "SETTLE_TIMEOUT_SECONDS", 0.01)
 
     with caplog.at_level("WARNING"):
@@ -122,6 +125,8 @@ def test_systemctl_that_cannot_be_run_at_all_is_survivable(
 def test_a_refusing_systemctl_is_reported_with_what_it_said(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A refusal from `systemctl` is logged with what it said."""
+
     class Refused:
         returncode = 1
         stdout = ""
@@ -147,5 +152,6 @@ def test_the_module_is_reachable_as_a_command(monkeypatch: pytest.MonkeyPatch, a
 
 
 def test_an_unknown_action_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unknown action is refused."""
     with pytest.raises(SystemExit):
         gaming.main(["pause"])

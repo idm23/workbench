@@ -1,0 +1,214 @@
+  /* Every row and task in the app lives in its own card rather than behind a
+     divider — the `.row`/subtask `<li>` below fills its parent's padding box
+     exactly (see the negative margin), so hovering the link and hovering the
+     card are the same event and need no extra selector to keep in sync. */
+  ul.items { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  ul.items li {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--space-4);
+    box-shadow: 0 1px 2px var(--shadow-soft);
+    overflow: hidden;
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  }
+  ul.items li:hover { border-color: var(--accent); box-shadow: 0 4px 12px var(--shadow); transform: translateY(-1px); }
+  .row {
+    display: block;
+    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+    padding: var(--space-4) var(--space-4);
+    text-decoration: none;
+    color: inherit;
+  }
+  .row-title {
+    font-weight: 650;
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+    align-items: baseline;
+  }
+  .row-meta { color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-1); }
+  .chev { color: var(--muted); font-weight: 400; display: inline-block; transition: transform .15s ease, color .15s ease; }
+  ul.items li:hover .chev { transform: translateX(2px); color: var(--accent); }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-xs);
+  }
+  .badge {
+    display: inline-block;
+    font-size: var(--text-2xs);
+    color: var(--muted);
+    background: var(--panel-2);
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: .1rem var(--space-3);
+    margin-top: var(--space-2);
+  }
+  .empty {
+    color: var(--muted);
+    border: 1.5px dashed var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-6) var(--space-5);
+    text-align: center;
+    margin-bottom: var(--space-6);
+    font-size: var(--text-sm);
+    background: var(--panel-2);
+  }
+
+  form { border-top: 1px solid var(--rule); padding-top: var(--space-5); }
+  label {
+    display: block;
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    color: var(--muted);
+    font-weight: 700;
+    margin-bottom: var(--space-2);
+  }
+  input[type=text], textarea, select {
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    font: inherit;
+    font-size: var(--text-md); /* 16px minimum, or iOS zooms on focus */
+    background: var(--panel);
+    color: var(--fg);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
+    margin-bottom: var(--space-3);
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  input[type=text]:focus, textarea:focus, select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  .hint { color: var(--muted); font-size: var(--text-xs); margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+  textarea { resize: vertical; }
+  button {
+    width: 100%;
+    min-height: 2.9rem; /* comfortable tap target */
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--text-md);
+    font-weight: 650;
+    color: var(--accent-fg);
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 35%, transparent);
+    transition: transform .1s ease, box-shadow .15s ease, opacity .15s ease;
+  }
+  button:hover { box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 45%, transparent); }
+  button:active { transform: translateY(1px) scale(.99); opacity: .92; }
+  button.secondary {
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--rule);
+    box-shadow: none;
+  }
+  button.secondary:hover { border-color: var(--accent); color: var(--accent); box-shadow: none; }
+  /* Reserved for the one truly irreversible action (deleting a task) — every
+     other "stop" or "discard" button stays a plain secondary, since undoing
+     those is just starting again. */
+  button.danger {
+    background: transparent;
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--rule));
+    box-shadow: none;
+  }
+  button.danger:hover { background: var(--danger-bg); border-color: var(--danger); box-shadow: none; }
+  /* Pressed and waiting for the next page. Every action is a form POST that
+     returns a whole page, and on a phone that gap reads as "did that
+     register?" — see the submit listener at the bottom of this file. */
+  button[aria-busy="true"] {
+    cursor: progress;
+    opacity: .6;
+    transform: none;
+    animation: pressed 1.2s ease-in-out infinite;
+  }
+  @keyframes pressed {
+    0%, 100% { opacity: .65; }
+    50% { opacity: .4; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button[aria-busy="true"] { animation: none; }
+  }
+  button.slim { width: auto; min-height: 2.3rem; padding: var(--space-2) var(--space-4); font-size: var(--text-xs); border-radius: var(--radius-sm); }
+  /* A link styled to sit in the same action row as the slim buttons above —
+     "View PR" leaves the app, so it is an <a> rather than a form button, but
+     it should not look like a different kind of control for that reason. */
+  a.slim {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    min-height: 2.3rem;
+    padding: var(--space-2) var(--space-4);
+    font-size: var(--text-xs);
+    font-weight: 650;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--rule);
+    transition: border-color .15s ease, color .15s ease;
+  }
+  a.slim:hover { border-color: var(--accent); color: var(--accent); }
+  /* The quietest button: no fill and no border until it is pointed at. For
+     controls that open something rather than do something — the "…" on a
+     task row, and the items in the menu it opens. */
+  button.ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid transparent;
+    box-shadow: none;
+  }
+  button.ghost:hover { color: var(--accent); border-color: var(--rule); box-shadow: none; }
+  button.more { min-width: 2.3rem; padding-inline: var(--space-3); font-size: var(--text-md); letter-spacing: .08em; }
+
+  /* One focus ring for everything a keyboard can reach. Inputs keep their own
+     glow below, which wins on specificity; this is for the controls that had
+     nothing but the browser default, which on a coloured button is often
+     invisible. */
+  :where(button, a, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* A task row's "…" menu. A native popover: the top layer, light dismiss
+     and Escape come from the browser. Anchored under its button where anchor
+     positioning exists, flipping when there is no room; elsewhere the UA
+     centres it, which on a phone reads as a small sheet and is fine. */
+  .menu {
+    min-width: 12rem;
+    max-width: calc(100vw - 2 * var(--space-4));
+    padding: var(--space-1);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-md);
+    background: var(--panel);
+    color: var(--fg);
+    box-shadow: 0 8px 24px var(--shadow);
+  }
+  @supports (position-anchor: --a) {
+    .menu {
+      inset: auto;
+      margin: var(--space-1) 0 0;
+      position-area: bottom span-left;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+  }
+  .menu form { border: none; padding: 0; margin: 0; }
+  .menu button, .menu a.slim {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    background: transparent;
+    color: var(--fg);
+    border: none;
+    box-shadow: none;
+    border-radius: var(--radius-sm);
+  }
+  .menu button:hover, .menu a.slim:hover { background: var(--panel-2); color: var(--accent); box-shadow: none; }
+  .menu button.danger { color: var(--danger); }
+  .menu button.danger:hover { background: var(--danger-bg); color: var(--danger); }

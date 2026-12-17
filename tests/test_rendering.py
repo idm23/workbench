@@ -12,15 +12,18 @@ from workbench.rendering import render_markdown
 
 
 def test_empty_and_none_render_as_empty() -> None:
+    """An empty string and `None` both render as nothing."""
     assert render_markdown(None) == ""
     assert render_markdown("") == ""
 
 
 def test_result_is_markup_safe() -> None:
+    """The rendered text is marked as safe to show."""
     assert isinstance(render_markdown("hello"), Markup)
 
 
 def test_headings_lists_and_emphasis_become_html() -> None:
+    """Headings, lists and emphasis become HTML."""
     html = render_markdown("# Title\n\n- one\n- two\n\nSome **bold** text.")
 
     assert "<h1>Title</h1>" in html
@@ -29,6 +32,7 @@ def test_headings_lists_and_emphasis_become_html() -> None:
 
 
 def test_fenced_code_block_is_preserved_and_escaped() -> None:
+    """A fenced code block keeps its text, escaped."""
     html = render_markdown("```python\nprint('<hi>')\n```")
 
     assert "<pre>" in html and "<code>" in html
@@ -47,6 +51,7 @@ def test_single_newline_becomes_a_break() -> None:
 
 
 def test_a_plain_link_is_kept_with_a_safe_rel() -> None:
+    """A plain link is kept with a safe rel."""
     html = render_markdown("See [the docs](https://example.com/docs).")
 
     assert 'href="https://example.com/docs"' in html
@@ -54,6 +59,7 @@ def test_a_plain_link_is_kept_with_a_safe_rel() -> None:
 
 
 def test_a_script_tag_in_the_source_is_neutralized() -> None:
+    """A script tag in the source is neutralized."""
     html = render_markdown("before <script>alert(1)</script> after")
 
     assert "<script" not in html

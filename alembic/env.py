@@ -10,12 +10,12 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from workbench.config import database_url, ensure_data_dir
-from workbench.database.models import Base
+from workbench.config.paths import database_url, ensure_data_dir
+from workbench.database import models
 
 config = context.config
 
-# Skipped when Alembic is driven programmatically (workbench.install): the
+# Skipped when Alembic is driven programmatically (workbench.setup): the
 # caller has already configured logging, and fileConfig would disable those
 # handlers. This attribute is Alembic's documented hook for that case.
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
@@ -26,10 +26,13 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 ensure_data_dir()
 config.set_main_option("sqlalchemy.url", database_url())
 
-target_metadata = Base.metadata
+# Read through the models module: importing it is what registers the tables, and from
+# `Base` alone the metadata is empty and autogenerate would drop every table.
+target_metadata = models.User.metadata
 
 
 def run_migrations_offline() -> None:
+    """Write the migrations out as SQL, without a database to run them on."""
     context.configure(
         url=config.get_main_option("sqlalchemy.url"),
         target_metadata=target_metadata,
@@ -42,6 +45,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    """Run the migrations against the configured database."""
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

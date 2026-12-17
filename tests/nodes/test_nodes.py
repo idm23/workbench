@@ -1,0 +1,339 @@
+"""Registering a node, and deciding which address to reach it on.
+
+The table is the dull half. What is worth testing is the addressing: a node
+advertises every route to itself in preference order and the head *probes*
+rather than trusts, because which route works is a property of where the
+asking happens — and on the two machines this was built for, that answer has
+already changed once mid-project.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+from nodes_support import a_node
+from sqlalchemy.orm import Session
+
+from workbench import nodes
+from workbench.config.machine import GAMING
+from workbench.database.models import Node
+from workbench.nodes import (
+    INFERENCE,
+    candidates,
+    inference_endpoint,
+    known_nodes,
+    register,
+    url_for,
+)
+
+
+def test_a_node_registers_itself(db: Session) -> None:
+    """A node registers itself."""
+    node = register(db, a_node())
+
+    assert node.name == "homebox-node-1"
+    assert node.addresses == ["192.168.1.155", "100.120.132.42"]
+    assert node.last_seen_at is not None
+
+
+def test_registering_twice_updates_rather_than_duplicates(db: Session) -> None:
+    """A node reinstalled or re-addressed is the same node. A second row for it
+    would leave the head probing an address nothing listens on."""
+    register(db, a_node())
+    register(db, a_node(addresses=["192.168.1.200"], model="qwen3:8b"))
+
+    assert len(known_nodes(db)) == 1
+    assert known_nodes(db)[0].addresses == ["192.168.1.200"]
+    assert known_nodes(db)[0].model == "qwen3:8b"
+
+
+def test_a_remembered_route_that_is_gone_is_forgotten(db: Session) -> None:
+    """The case that would otherwise hang every run: a node that changed
+    network, still holding a `last_good_address` on the old one, which the head
+    tries first and waits out."""
+    node = register(db, a_node())
+    node.last_good_address = "192.168.1.155"
+    db.commit()
+
+    register(db, a_node(addresses=["10.0.0.9"]))
+
+    assert known_nodes(db)[0].last_good_address is None
+
+
+def test_a_remembered_route_that_still_exists_is_kept(db: Session) -> None:
+    """A remembered route that still exists is kept."""
+    node = register(db, a_node())
+    node.last_good_address = "192.168.1.155"
+    db.commit()
+
+    register(db, a_node())
+
+    assert known_nodes(db)[0].last_good_address == "192.168.1.155"
+
+
+def test_what_answered_last_is_tried_first(db: Session) -> None:
+    """The address that answered last is tried first."""
+    node = register(db, a_node())
+    node.last_good_address = "100.120.132.42"
+
+    assert candidates(node) == ["100.120.132.42", "192.168.1.155"]
+
+
+def test_otherwise_the_order_the_node_gave_is_the_order(db: Session) -> None:
+    """LAN first, tailnet second, because that is how the node listed them."""
+    node = register(db, a_node())
+
+    assert candidates(node) == ["192.168.1.155", "100.120.132.42"]
+
+
+def test_the_first_address_that_answers_wins_and_is_remembered(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first address that answers wins and is remembered."""
+    register(db, a_node())
+    tried: list[str] = []
+
+    def answers(url: str) -> bool:
+        tried.append(url)
+        return url == url_for("100.120.132.42")
+
+    monkeypatch.setattr(nodes, "_answers", answers)
+
+    chosen = inference_endpoint(db)
+
+    assert chosen is not None
+    assert chosen.url == url_for("100.120.132.42")
+    assert chosen.node == "homebox-node-1"
+    assert chosen.model == "qwen2.5-coder:7b"
+    assert tried == [url_for("192.168.1.155"), url_for("100.120.132.42")]
+    assert known_nodes(db)[0].last_good_address == "100.120.132.42"
+
+
+def test_the_endpoint_carries_what_the_node_is_serving(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The head only knows what it was configured for; the node knows which
+    weights it actually pulled. When those differ it is the head that is wrong,
+    so the answer has to travel with the address."""
+    register(db, a_node(model="gpt-oss:20b"))
+    monkeypatch.setattr(nodes, "_answers", lambda _url: True)
+
+    chosen = inference_endpoint(db)
+
+    assert chosen is not None
+    assert chosen.model == "gpt-oss:20b"
+
+
+def test_a_node_that_never_said_what_it_serves_reports_none(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not a guess. None means "ask for whatever you were going to ask for"."""
+    register(db, a_node(model=None))
+    monkeypatch.setattr(nodes, "_answers", lambda _url: True)
+
+    chosen = inference_endpoint(db)
+
+    assert chosen is not None
+    assert chosen.model is None
+
+
+def test_the_remembered_route_costs_one_request(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The remembered route costs one request."""
+    node = register(db, a_node())
+    node.last_good_address = "100.120.132.42"
+    db.commit()
+    tried: list[str] = []
+
+    monkeypatch.setattr(nodes, "_answers", lambda url: tried.append(url) or True)
+
+    inference_endpoint(db)
+
+    assert tried == [url_for("100.120.132.42")]
+
+
+def test_a_node_that_cannot_do_it_is_not_asked(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node that cannot do it is not asked."""
+    register(db, a_node(capabilities=["storage"]))
+    monkeypatch.setattr(nodes, "_answers", lambda _url: pytest.fail("probed the wrong node"))
+
+    assert inference_endpoint(db) is None
+
+
+def test_no_nodes_is_an_answer_not_a_failure(db: Session) -> None:
+    """A single machine is a perfectly good Workbench: the caller falls back to
+    its own configuration."""
+    assert inference_endpoint(db) is None
+
+
+def test_a_node_that_answers_nowhere_is_reported_as_none(
+    db: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A node that answers nowhere is reported as none."""
+    register(db, a_node())
+    monkeypatch.setattr(nodes, "_answers", lambda _url: False)
+
+    with caplog.at_level("WARNING"):
+        assert inference_endpoint(db) is None
+
+    assert "did not answer" in caplog.text
+
+
+def test_registering_over_http(client: TestClient) -> None:
+    """The call a node's installer makes, and its deploy timer repeats."""
+    response = client.post(
+        "/api/nodes",
+        json={
+            "name": "homebox-node-1",
+            "addresses": ["192.168.1.155", "100.120.132.42"],
+            "capabilities": ["inference"],
+            "model": "qwen2.5-coder:7b",
+            "gpu": "RTX 3070 Laptop, 8192 MiB",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "homebox-node-1"
+    assert response.json()["addresses"] == ["192.168.1.155", "100.120.132.42"]
+    assert client.get("/api/nodes").json()[0]["gpu"] == "RTX 3070 Laptop, 8192 MiB"
+
+
+def test_re_registering_over_http_is_idempotent(client: TestClient) -> None:
+    """The common call is the tenth one, not the first — a node's deploy timer
+    makes this every five minutes."""
+    body = {
+        "name": "homebox-node-1",
+        "addresses": ["192.168.1.155"],
+        "capabilities": ["inference"],
+    }
+    client.post("/api/nodes", json=body)
+    client.post("/api/nodes", json=body)
+
+    assert len(client.get("/api/nodes").json()) == 1
+
+
+def test_a_registration_must_say_where_to_reach_it(client: TestClient) -> None:
+    """An address list is the whole point of the row; a node with none is
+    unreachable, and there is nothing to be done with it."""
+    body = {"name": "n", "addresses": [], "capabilities": ["inference"]}
+    assert client.post("/api/nodes", json=body).status_code == 422
+
+
+def test_a_node_offering_nothing_is_still_a_node(client: TestClient) -> None:
+    """Not a malformed request: a statement that this machine can do nothing
+    for you at the moment — its model server is down, or a game has the card.
+
+    Refusing it would be the one wrong answer available. The registration would
+    422, the heartbeat would stop with it, and a head would then conclude the
+    node was *gone* rather than busy — which is worse than what it replaced.
+    """
+    body = {"name": "n", "addresses": ["10.0.0.1"], "capabilities": []}
+    assert client.post("/api/nodes", json=body).status_code == 200
+
+    listed = client.get("/api/nodes").json()
+    assert listed[0]["capabilities"] == []
+    assert listed[0]["last_seen_at"] is not None
+
+
+def test_a_node_in_the_database_is_a_node_on_the_page(db: Session) -> None:
+    """A node in the database is a node on the page."""
+    register(db, a_node())
+    register(db, a_node(name="homebox-node-2"))
+
+    assert [node.name for node in known_nodes(db)] == ["homebox-node-1", "homebox-node-2"]
+
+
+def test_the_first_screen_lists_a_node(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Including the address that is actually working, because "which route is
+    it using" is the question someone asks when a node goes quiet."""
+    monkeypatch.setattr("workbench.web.pages.page_warnings", lambda: [])
+    client.post(
+        "/api/nodes",
+        json={
+            "name": "homebox-node-1",
+            "addresses": ["192.168.1.155", "100.120.132.42"],
+            "capabilities": ["inference"],
+            "model": "qwen2.5-coder:7b",
+            "gpu": "RTX 3070 Laptop, 8192 MiB",
+        },
+    )
+
+    page = client.get("/").text
+
+    assert "homebox-node-1" in page
+    assert "192.168.1.155" in page
+    assert "qwen2.5-coder:7b" in page
+
+
+def test_the_first_screen_says_how_to_add_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not an error state: a single machine is a perfectly good Workbench, and
+    this panel is how someone learns a second one is possible."""
+    monkeypatch.setattr("workbench.web.pages.page_warnings", lambda: [])
+
+    assert "--role=node" in client.get("/").text
+
+
+def test_the_url_is_built_from_the_address(db: Session) -> None:
+    """A node advertises addresses, not URLs: the port and path are fixed by
+    the installer, which is what lets the head build one it can trust."""
+    assert url_for("192.168.1.155") == "http://192.168.1.155:11434/v1"
+
+
+def test_a_node_row_is_readable(db: Session) -> None:
+    """A node row is readable."""
+    assert "homebox-node-1" in repr(register(db, a_node()))
+
+
+def test_nodes_are_typed_as_the_model(db: Session) -> None:
+    """The known nodes are rows of the `Node` model."""
+    assert isinstance(register(db, a_node()), Node)
+
+
+def test_a_node_that_stops_offering_inference_stops_being_chosen(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole exclusion mechanism, end to end, with no new schema.
+
+    A node streaming a game re-registers without `inference` and the head skips
+    it; when the stream ends it re-registers with it and the head picks it up
+    again. `register` already replaces capabilities wholesale and
+    `inference_endpoint` already filters on them, so nothing else had to move.
+    """
+    monkeypatch.setattr(nodes, "_answers", lambda _url: True)
+
+    register(db, a_node(capabilities=[INFERENCE, GAMING]))
+    assert inference_endpoint(db) is not None
+
+    register(db, a_node(capabilities=[GAMING]))
+    assert inference_endpoint(db) is None
+
+    register(db, a_node(capabilities=[INFERENCE, GAMING]))
+    assert inference_endpoint(db) is not None
+
+
+def test_a_busy_node_is_never_probed(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It answers perfectly well — it just will not take a model. Probing it
+    would spend the timeout to learn what it already said."""
+    register(db, a_node(capabilities=[GAMING]))
+    monkeypatch.setattr(nodes, "_answers", lambda _url: pytest.fail("probed a busy node"))
+
+    assert inference_endpoint(db) is None
+
+
+def test_a_node_offering_nothing_keeps_its_remembered_address(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Withdrawing every capability is not moving network. The route that
+    worked still works, and paying to rediscover it after every game would be
+    the timeout this field exists to avoid."""
+    monkeypatch.setattr(nodes, "_answers", lambda _url: True)
+    register(db, a_node())
+    inference_endpoint(db)
+    assert db.query(Node).one().last_good_address == "192.168.1.155"
+
+    register(db, a_node(capabilities=[]))
+
+    assert db.query(Node).one().last_good_address == "192.168.1.155"

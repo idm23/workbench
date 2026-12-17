@@ -22,12 +22,14 @@ from scripts.test_deploy_cycle import quiet_git, remove_tree
 
 
 def a_repo(path: Path) -> Path:
+    """An empty git repository."""
     path.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
     return path
 
 
 def test_it_removes_an_ordinary_tree(tmp_path: Path) -> None:
+    """An ordinary directory is removed."""
     target = tmp_path / "scratch"
     (target / "nested").mkdir(parents=True)
     (target / "nested" / "file.txt").write_text("x")
@@ -38,6 +40,7 @@ def test_it_removes_an_ordinary_tree(tmp_path: Path) -> None:
 
 
 def test_a_missing_directory_is_not_an_error(tmp_path: Path) -> None:
+    """A missing directory is not an error."""
     remove_tree(tmp_path / "never-existed")
 
 

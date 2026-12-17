@@ -9,7 +9,8 @@ from collections.abc import Sequence
 
 import pytest
 
-from workbench.database.models import RunPhase, RunStatus, Task, TaskStatus
+from workbench.database.models import Task
+from workbench.database.states import RunPhase, RunStatus, TaskStatus
 from workbench.runs.activity import TaskActivity
 from workbench.tasks import TaskNode, build_tree, flatten, ready_for_review, would_create_cycle
 
@@ -20,10 +21,12 @@ def make(task_id: int, parent: int | None = None, position: int = 0, title: str 
 
 
 def titles(nodes: Sequence[TaskNode]) -> list[str]:
+    """The nodes' titles, in order."""
     return [node.task.title for node in nodes]
 
 
 def test_flat_list_becomes_roots() -> None:
+    """Tasks with no parents all become roots."""
     roots = build_tree([make(1, title="a"), make(2, title="b")])
 
     assert titles(roots) == ["a", "b"]
@@ -31,6 +34,7 @@ def test_flat_list_becomes_roots() -> None:
 
 
 def test_children_nest_under_their_parent() -> None:
+    """Children nest under their parent."""
     roots = build_tree([make(1, title="parent"), make(2, parent=1, title="child")])
 
     assert len(roots) == 1
@@ -39,6 +43,7 @@ def test_children_nest_under_their_parent() -> None:
 
 
 def test_siblings_order_by_position_then_id() -> None:
+    """Siblings order by position then id."""
     roots = build_tree(
         [
             make(3, position=0, title="first"),
@@ -52,6 +57,7 @@ def test_siblings_order_by_position_then_id() -> None:
 
 
 def test_flatten_is_depth_first() -> None:
+    """A flattened tree is in depth-first order."""
     tree = build_tree(
         [
             make(1, title="a"),
@@ -73,6 +79,7 @@ def test_orphan_is_shown_as_a_root_rather_than_dropped() -> None:
 
 
 def test_only_childless_tasks_are_leaves() -> None:
+    """Only childless tasks are leaves."""
     roots = build_tree([make(1, title="parent"), make(2, parent=1, title="child")])
 
     assert not roots[0].is_leaf
@@ -80,6 +87,7 @@ def test_only_childless_tasks_are_leaves() -> None:
 
 
 def test_progress_counts_only_direct_children() -> None:
+    """Progress counts only direct children."""
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[1].status = TaskStatus.DONE
 
@@ -89,10 +97,12 @@ def test_progress_counts_only_direct_children() -> None:
 
 
 def test_a_leaf_has_no_progress() -> None:
+    """A leaf has no progress."""
     assert build_tree([make(1)])[0].progress is None
 
 
 def test_progress_percent_matches_the_fraction() -> None:
+    """The percentage agrees with the fraction beside it."""
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1), make(4, parent=1)]
     tasks[1].status = TaskStatus.DONE
 
@@ -102,6 +112,7 @@ def test_progress_percent_matches_the_fraction() -> None:
 
 
 def test_a_leaf_has_no_progress_percent() -> None:
+    """A leaf has no progress percent."""
     assert build_tree([make(1)])[0].progress_percent is None
 
 
@@ -114,6 +125,7 @@ def test_self_parenting_task_does_not_recurse() -> None:
 
 @pytest.mark.parametrize("same", [True, False])
 def test_cycle_detection(same: bool) -> None:
+    """A task cannot be moved under itself or anything beneath it."""
     parent = make(1)
     child = make(2, parent=1)
     child.parent = parent
@@ -125,6 +137,7 @@ def test_cycle_detection(same: bool) -> None:
 
 
 def test_a_leaf_reports_its_own_status() -> None:
+    """A leaf reports its own status."""
     task = make(1)
     task.status = TaskStatus.BLOCKED
 
@@ -142,6 +155,7 @@ def test_a_parent_is_active_once_it_has_children() -> None:
 
 
 def test_a_parent_is_done_once_every_child_is() -> None:
+    """A parent is done once every child is."""
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.DONE
@@ -151,6 +165,7 @@ def test_a_parent_is_done_once_every_child_is() -> None:
 
 
 def test_a_parent_is_blocked_if_any_child_is_even_when_others_are_done() -> None:
+    """A parent is blocked if any child is even when others are done."""
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=1)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.DONE
@@ -205,6 +220,7 @@ def test_done_count_uses_effective_status_not_raw_status() -> None:
 
 @pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
 def test_a_done_or_cancelled_leaf_is_finished(status: TaskStatus) -> None:
+    """A done or cancelled leaf is finished."""
     task = make(1)
     task.status = status
 
@@ -213,6 +229,7 @@ def test_a_done_or_cancelled_leaf_is_finished(status: TaskStatus) -> None:
 
 @pytest.mark.parametrize("status", [TaskStatus.OPEN, TaskStatus.ACTIVE, TaskStatus.BLOCKED])
 def test_an_unfinished_leaf_is_not(status: TaskStatus) -> None:
+    """An unfinished leaf is not."""
     task = make(1)
     task.status = status
 
@@ -220,6 +237,7 @@ def test_an_unfinished_leaf_is_not(status: TaskStatus) -> None:
 
 
 def test_a_parent_is_finished_once_everything_under_it_is() -> None:
+    """A parent is finished once everything under it is."""
     tasks = [make(1, title="parent"), make(2, parent=1), make(3, parent=2)]
     tasks[0].status = TaskStatus.OPEN
     tasks[1].status = TaskStatus.OPEN
@@ -248,6 +266,7 @@ def busy(run_id: int = 1) -> TaskActivity:
 
 @pytest.mark.parametrize("status", [TaskStatus.OPEN, TaskStatus.ACTIVE, TaskStatus.BLOCKED])
 def test_a_leaf_with_an_open_pr_is_ready_for_review(status: TaskStatus) -> None:
+    """A leaf with an open pull request is ready for review."""
     task = make(1, title="leaf")
     task.status = status
     nodes = flatten(build_tree([task]))
@@ -260,6 +279,7 @@ def test_a_leaf_with_an_open_pr_is_ready_for_review(status: TaskStatus) -> None:
 
 @pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
 def test_a_finished_task_is_not_ready_for_review_even_with_an_open_pr(status: TaskStatus) -> None:
+    """A finished task is not ready for review even with an open pull request."""
     task = make(1, title="leaf")
     task.status = status
     nodes = flatten(build_tree([task]))
@@ -270,6 +290,7 @@ def test_a_finished_task_is_not_ready_for_review_even_with_an_open_pr(status: Ta
 
 
 def test_a_leaf_with_no_pr_is_not_ready_for_review() -> None:
+    """A leaf with no pull request is not ready for review."""
     nodes = flatten(build_tree([make(1, title="leaf")]))
 
     result = ready_for_review(nodes, activity={}, pr_urls={})

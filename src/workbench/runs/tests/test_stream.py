@@ -18,15 +18,11 @@ from typing import Never
 import pytest
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Run, RunEventKind, RunPhase, RunStatus, Task
+from workbench.database.models import Run, Task
+from workbench.database.states import RunEventKind, RunPhase, RunStatus
 from workbench.runs import stream as stream_module
 from workbench.runs.store import append_event, create_run, finish_run, mark_running
-from workbench.runs.stream import (
-    Frame,
-    fetch_events,
-    parse_last_event_id,
-    stream,
-)
+from workbench.runs.stream import Frame, fetch_events, parse_last_event_id, stream
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +60,7 @@ def frames(chunks: Sequence[str]) -> list[tuple[int, str]]:
 def a_run(
     db: Session, task: Task, *, status: RunStatus = RunStatus.SUCCEEDED, events: int = 3
 ) -> Run:
+    """A run with a few events in its log."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="fake")
     mark_running(db, run)
     for n in range(events):
@@ -96,6 +93,7 @@ def test_a_payload_never_spans_several_data_lines() -> None:
 
 
 def test_a_reader_starting_cold_gets_everything(db: Session, task: Task) -> None:
+    """A reader starting cold gets everything."""
     run = a_run(db, task, events=3)
 
     assert [seq for seq, _ in frames(drain(run.id))] == [1, 2, 3, 4, 5]
@@ -111,6 +109,7 @@ def test_a_reader_resuming_gets_only_what_it_missed(db: Session, task: Task) -> 
 
 
 def test_resuming_past_the_end_yields_nothing_new(db: Session, task: Task) -> None:
+    """Resuming past the end yields nothing new."""
     run = a_run(db, task, events=3)
 
     assert frames(drain(run.id, after=99)) == []
@@ -138,6 +137,7 @@ def test_last_event_id_is_read_forgivingly(header: str | None, expected: int) ->
 
 
 def test_a_finished_run_ends_the_stream(db: Session, task: Task) -> None:
+    """A finished run ends the stream."""
     run = a_run(db, task, status=RunStatus.SUCCEEDED)
 
     chunks = drain(run.id)
@@ -169,6 +169,7 @@ def test_a_plan_awaiting_review_also_ends(db: Session, task: Task) -> None:
 
 
 def test_the_end_frame_says_how_it_ended(db: Session, task: Task) -> None:
+    """The end frame says how it ended."""
     run = a_run(db, task, status=RunStatus.FAILED)
 
     end = next(c for c in drain(run.id) if c.startswith("event: end"))
@@ -202,6 +203,7 @@ def test_an_idle_stream_says_it_is_still_there(db: Session, task: Task) -> None:
 
 
 def test_the_browser_is_told_how_soon_to_reconnect(db: Session, task: Task) -> None:
+    """The browser is told how soon to reconnect."""
     run = a_run(db, task)
 
     assert drain(run.id)[0].startswith("retry: ")
@@ -221,6 +223,7 @@ def test_a_long_log_is_read_in_batches(
 
 
 def test_fetch_respects_its_limit(db: Session, task: Task) -> None:
+    """No more events are fetched than were asked for."""
     run = a_run(db, task, events=5)
 
     assert len(fetch_events(db, run.id, after_seq=0, limit=3)) == 3

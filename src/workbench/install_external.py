@@ -38,9 +38,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from workbench import tailnet
-from workbench.config import ROLE_EXTERNAL, repo_root, role_marker, ssh_hosts, ssh_hosts_marker
-from workbench.install import InstallError, check_invocation, info, step, warn
+from workbench.config.machine import ROLE_EXTERNAL, role_marker, ssh_hosts, ssh_hosts_marker
+from workbench.config.paths import repo_root
 from workbench.logs import BOLD, RED, configure_console_logging, paint
+from workbench.setup.preflight import check_invocation
+from workbench.setup.system import InstallError, info, step, warn
 
 logger = logging.getLogger(__name__)
 
@@ -56,15 +58,24 @@ SSH_BLOCK_END = "# <<< workbench external <<<"
 
 
 def user_unit_path() -> Path:
+    """Where the tailnet daemon's unit goes in this person's own systemd."""
     config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(config) / "systemd" / "user" / tailnet.EXTERNAL_UNIT
 
 
 def ssh_config_path() -> Path:
+    """This person's ssh configuration."""
     return Path.home() / ".ssh" / "config"
 
 
 def check_not_root() -> None:
+    """Refuse to install as root, whose ssh configuration nobody uses.
+
+    Raises
+    ------
+    InstallError
+        If this is root.
+    """
     if os.geteuid() == 0:
         raise InstallError(
             "Run this as yourself, not as root.\n"
@@ -76,6 +87,13 @@ def check_not_root() -> None:
 
 
 def check_tailscale_installed() -> None:
+    """Check that Tailscale is here to run a second daemon of.
+
+    Raises
+    ------
+    InstallError
+        If either of its programs is missing.
+    """
     missing = [tool for tool in ("tailscale", "tailscaled") if _which(tool) is None]
     if missing:
         raise InstallError(
@@ -105,7 +123,13 @@ def _ssh_hosts_argument() -> list[str] | None:
 
 
 def record(hosts: Sequence[str] | None) -> None:
-    """Write the role and, when given, the host patterns. As the person, so no chown."""
+    """Write the role and, when given, the host patterns. As the person, so no chown.
+
+    Parameters
+    ----------
+    hosts : Sequence[str] | None
+        The patterns, or `None` to keep what was recorded before.
+    """
     marker = role_marker()
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(f"{ROLE_EXTERNAL}\n", encoding="utf-8")
@@ -161,6 +185,7 @@ def install_daemon() -> None:
 
 
 def wait_for_daemon() -> tailnet.TailnetStatus | None:
+    """Wait for the home tailnet's daemon to answer, and say what it is."""
     socket = tailnet.external_socket()
     deadline = time.monotonic() + SOCKET_WAIT_SECONDS
     while True:
@@ -173,6 +198,13 @@ def wait_for_daemon() -> tailnet.TailnetStatus | None:
 
 
 def log_in(status: tailnet.TailnetStatus | None) -> None:
+    """Join the home tailnet, or say how to when there is no key to join with.
+
+    Parameters
+    ----------
+    status : tailnet.TailnetStatus | None
+        What the daemon last said about itself.
+    """
     socket = tailnet.external_socket()
     if status is not None and status.running:
         info(f"on the home tailnet '{status.tailnet}' as {status.hostname}")
@@ -195,6 +227,18 @@ def log_in(status: tailnet.TailnetStatus | None) -> None:
 
 
 def ssh_block(hosts: Sequence[str]) -> str:
+    """The lines that send these hosts through the home tailnet.
+
+    Parameters
+    ----------
+    hosts : Sequence[str]
+        The `Host` patterns to send home.
+
+    Returns
+    -------
+    str
+        The lines.
+    """
     binary = _which("tailscale") or "tailscale"
     return "\n".join(
         [
@@ -213,6 +257,18 @@ def with_block(existing: str, block: str) -> str:
 
     First, because ssh takes the first value it finds for each option, and a
     later `Host *` block that sets ProxyCommand would otherwise win.
+
+    Parameters
+    ----------
+    existing : str
+        The file as it is.
+    block : str
+        The managed block.
+
+    Returns
+    -------
+    str
+        The file as it should be.
     """
     start = existing.find(SSH_BLOCK_START)
     end = existing.find(SSH_BLOCK_END)
@@ -222,6 +278,7 @@ def with_block(existing: str, block: str) -> str:
 
 
 def install_ssh_route() -> None:
+    """Send ssh for the recorded hosts through the home tailnet."""
     hosts = ssh_hosts()
     if not hosts:
         warn("no host patterns recorded, so ssh was not routed home.")
@@ -272,6 +329,7 @@ def report_outstanding() -> bool:
 
 
 def main() -> int:
+    """Set up a second tailnet daemon, and ssh through it, on somebody's own machine."""
     configure_console_logging()
     os.chdir(repo_root())
 

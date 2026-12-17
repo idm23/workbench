@@ -1,61 +1,54 @@
 """Install the machine that runs Workbench: the app, the database, the runs.
 
-The head, in the vocabulary `config.role()` uses. This is the install that
+The head, in the vocabulary `config.machine.role()` uses. This is the install that
 existed before there was more than one kind, and it is unchanged in what it
 does — it is a separate module now because a second flow arrived, and one
 `main()` with a role branch threaded through it is the version nobody can read
 half of without holding the other half in their head.
 
-Everything it is made of lives in `workbench.install`; what is here is the
+Everything it is made of lives in `workbench.setup`; what is here is the
 order, which is the part that differs between the two.
 """
 
 import logging
 import os
 
-from workbench.config import (
-    ROLE_HEAD,
+from workbench.config.machine import ROLE_HEAD
+from workbench.config.paths import repo_root
+from workbench.config.service import (
     deploy_branch,
     deploy_unit_name,
     deployment_root,
     host,
     port,
-    repo_root,
     service_name,
 )
-from workbench.install import (
-    DEPLOY_INTERVAL,
-    InstallError,
-    _service_passwd,
-    _venv_bin,
-    apply_migrations,
-    become_root,
-    build_environment,
-    check_invocation,
-    check_prerequisites,
+from workbench.logs import BOLD, RED, configure_console_logging, paint
+from workbench.setup import system
+from workbench.setup.account import (
     ensure_agent_identity,
     ensure_agent_state_dir,
-    ensure_data_directory,
-    ensure_notification_keys,
     ensure_remote_control_workspace,
     ensure_service_account,
-    ensure_tailnet,
+)
+from workbench.setup.preflight import become_root, check_invocation, check_prerequisites
+from workbench.setup.records import ensure_data_directory, ensure_notification_keys, record_role
+from workbench.setup.relocation import (
+    build_environment,
     ensure_uv_for_owner,
     hand_off_to,
-    info,
     needs_relocation,
-    record_role,
     relocate,
+)
+from workbench.setup.service import (
+    apply_migrations,
+    ensure_tailnet,
     report_outstanding,
-    step,
-    systemd_is_running,
     wait_for_health,
-    warn,
 )
-from workbench.install import (
-    install_service as install_units_and_start,
-)
-from workbench.logs import BOLD, RED, configure_console_logging, paint
+from workbench.setup.service import install_service as install_units_and_start
+from workbench.setup.system import InstallError, info, step, venv_bin, warn
+from workbench.setup.unit_files import DEPLOY_INTERVAL
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +90,7 @@ it needs a browser login to your own tailnet):
 
 Useful commands:
 
-    {_venv_bin("python")} -m workbench.doctor   # re-check the steps below
+    {venv_bin("python")} -m workbench.doctor   # re-check the steps below
 
     systemctl status {service_name()}
     journalctl -u {service_name()} -f
@@ -106,6 +99,7 @@ Useful commands:
 
 
 def main() -> int:
+    """Install a head: the app, its deployer and everything they run on."""
     configure_console_logging()
     os.chdir(repo_root())
 
@@ -140,7 +134,7 @@ def main() -> int:
             hand_off_to(relocate(account), ENTRY)
             return 0  # unreachable: hand_off_to execs
 
-        account = _service_passwd()
+        account = system.service_passwd()
         info(f"deployment at {repo_root()}, owned by '{account.pw_name}'")
 
         step("Building the environment")
@@ -165,7 +159,7 @@ def main() -> int:
         info("migrations applied")
 
         step("Installing the service")
-        if not systemd_is_running():
+        if not system.systemd_is_running():
             warn("systemd is not running here (normal inside a container).")
             info("Skipping the service. Start Workbench manually with:")
             info(f"    .venv/bin/uvicorn workbench.app:app --host {host()} --port {port()}")

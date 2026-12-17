@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.database.base import Base
 from workbench.database.db import make_engine
-from workbench.database.models import Base, Project, Task, User
+from workbench.database.models import Project, Task, User
 from workbench.tasks import create_task
 from workbench.tasks.origin import (
     DEFAULT,
@@ -29,6 +30,7 @@ from workbench.tasks.origin import (
 
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on an empty database."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -39,6 +41,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
 
 @pytest.fixture
 def project(session: Session) -> Project:
+    """A project, with its user."""
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -52,6 +55,7 @@ def project(session: Session) -> Project:
 
 
 def test_unset_resolves_to_the_projects_default_branch(session: Session, project: Project) -> None:
+    """With no origin chosen, a task starts from the project's default branch."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -60,6 +64,7 @@ def test_unset_resolves_to_the_projects_default_branch(session: Session, project
 
 
 def test_prod_falls_back_to_main_with_no_default_branch(session: Session) -> None:
+    """`prod` means `main` where the project has no default branch."""
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -75,6 +80,7 @@ def test_prod_falls_back_to_main_with_no_default_branch(session: Session) -> Non
 
 
 def test_dev_resolves_to_the_literal_staging_branch(session: Session, project: Project) -> None:
+    """`dev` means the branch named `staging`."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -82,6 +88,7 @@ def test_dev_resolves_to_the_literal_staging_branch(session: Session, project: P
 
 
 def test_a_sibling_branch_is_selectable_by_task_id(session: Session, project: Project) -> None:
+    """A sibling branch is selectable by task id."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -94,6 +101,7 @@ def test_a_sibling_branch_is_selectable_by_task_id(session: Session, project: Pr
 
 
 def test_an_unbranched_sibling_is_not_a_valid_origin(session: Session, project: Project) -> None:
+    """An unbranched sibling is not a valid origin."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -106,6 +114,7 @@ def test_an_unbranched_sibling_is_not_a_valid_origin(session: Session, project: 
 
 
 def test_a_task_in_another_tree_is_not_a_valid_origin(session: Session, project: Project) -> None:
+    """A task in another tree is not a valid origin."""
     tree_a = create_task(session, project, title="tree a")
     assert isinstance(tree_a, Task)
     task = create_task(session, project, title="task", parent_id=tree_a.id)
@@ -122,6 +131,7 @@ def test_a_task_in_another_tree_is_not_a_valid_origin(session: Session, project:
 
 
 def test_garbage_is_rejected_readably(session: Session, project: Project) -> None:
+    """Anything else is refused, with a readable reason."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -132,6 +142,7 @@ def test_garbage_is_rejected_readably(session: Session, project: Project) -> Non
 
 
 def test_origin_choices_always_offers_main_and_staging(session: Session, project: Project) -> None:
+    """`main` and `staging` are always offered."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -165,6 +176,7 @@ def test_an_unset_origin_still_falls_back_to_prod(session: Session, project: Pro
 def test_origin_choices_adds_a_branched_task_in_the_same_tree(
     session: Session, project: Project
 ) -> None:
+    """A task in the same tree with a branch is offered as well."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)

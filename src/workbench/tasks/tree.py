@@ -8,7 +8,8 @@ layer loads rows; this decides what they look like.
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from workbench.database.models import RunPhase, Task, TaskStatus
+from workbench.database.models import Task
+from workbench.database.states import RunPhase, TaskStatus
 from workbench.runs.activity import TaskActivity
 
 #: Guards against a parent cycle rendering forever. Nothing legitimate nests
@@ -45,6 +46,7 @@ class TaskNode:
 
     @property
     def done_count(self) -> int:
+        """How many of its direct children are done."""
         return sum(1 for child in self.children if child.effective_status is TaskStatus.DONE)
 
     @property
@@ -105,6 +107,16 @@ def build_tree(tasks: Sequence[Task]) -> list[TaskNode]:
     Tasks whose parent is missing from the input are treated as roots rather
     than dropped: showing an orphan in the wrong place beats it vanishing from
     the page with no indication anything is missing.
+
+    Parameters
+    ----------
+    tasks : Sequence[Task]
+        The tasks, in any order.
+
+    Returns
+    -------
+    list[TaskNode]
+        The roots.
     """
     nodes = {task.id: TaskNode(task=task, depth=0) for task in tasks}
     roots: list[TaskNode] = []
@@ -141,6 +153,16 @@ def flatten(nodes: Sequence[TaskNode]) -> list[TaskNode]:
 
     Templates iterate a flat sequence and indent by `depth`, which avoids a
     recursive Jinja macro for what is really just a list with a margin.
+
+    Parameters
+    ----------
+    nodes : Sequence[TaskNode]
+        The roots.
+
+    Returns
+    -------
+    list[TaskNode]
+        The nodes.
     """
     out: list[TaskNode] = []
     for node in nodes:
@@ -154,6 +176,18 @@ def would_create_cycle(task: Task, new_parent: Task) -> bool:
 
     Walks up from the proposed parent looking for the task itself. Bounded by
     MAX_DEPTH so an already-corrupt tree cannot hang the request.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+    new_parent : Task
+        The parent it would be given.
+
+    Returns
+    -------
+    bool
+        Whether it would.
     """
     if task.id == new_parent.id:
         return True
@@ -205,6 +239,22 @@ def ready_to_execute(
     A task with anything else in flight (queued, running, or failed) is left
     out too — something is already happening, or a different action (retry)
     applies, neither of which is "one click starts execution".
+
+    Parameters
+    ----------
+    nodes : Sequence[TaskNode]
+        The tree, depth first.
+    activity : Mapping[int, TaskActivity]
+        What each task's latest run is doing.
+    pr_urls : Mapping[int, str]
+        Each task's open pull request.
+    checkout : bool
+        Whether the project has a clone to work in.
+
+    Returns
+    -------
+    list[ReadyTask]
+        The tasks.
     """
     ready: list[ReadyTask] = []
     for node in nodes:
@@ -266,6 +316,20 @@ def ready_for_review(
     follow-up conversation addressing review comments — since the main tree
     row already shows what that needs; this section is only for a task with
     nothing left but review.
+
+    Parameters
+    ----------
+    nodes : Sequence[TaskNode]
+        The tree, depth first.
+    activity : Mapping[int, TaskActivity]
+        What each task's latest run is doing.
+    pr_urls : Mapping[int, str]
+        Each task's open pull request.
+
+    Returns
+    -------
+    list[ReviewTask]
+        The tasks.
     """
     review: list[ReviewTask] = []
     for node in nodes:

@@ -85,10 +85,12 @@ def conventions_module() -> str:
 
 
 def step(message: str) -> None:
+    """Announce the next stage of the test."""
     logger.info("\n%s", paint(BOLD, f"==> {message}"))
 
 
 def git(where: Path, *args: str) -> None:
+    """Run git in a checkout."""
     subprocess.run(["git", *args], cwd=where, check=True, capture_output=True)
 
 
@@ -125,8 +127,10 @@ def seed_repository(work: Path) -> None:
 
 
 def seed_rows() -> tuple[int, int]:
+    """Put a project, a task and a queued run in the scratch database."""
     from workbench.database.db import session_scope
-    from workbench.database.models import Project, Run, RunPhase, RunStatus, Task, User
+    from workbench.database.models import Project, Run, Task, User
+    from workbench.database.states import RunPhase, RunStatus
 
     with session_scope() as db:
         user = User(name="model-test")
@@ -191,7 +195,8 @@ def start_app(env: Mapping[str, str]) -> subprocess.Popen:
 def report_plan(run_id: int, seconds: float) -> bool:
     """Whether the planning run produced a plan, and a plan about the task."""
     from workbench.database.db import session_scope
-    from workbench.database.models import Run, RunEvent, RunEventKind
+    from workbench.database.models import Run, RunEvent
+    from workbench.database.states import RunEventKind
 
     with session_scope() as db:
         run = db.get(Run, run_id)
@@ -232,7 +237,8 @@ def report_plan(run_id: int, seconds: float) -> bool:
 def report(run_id: int, seconds: float) -> bool:
     """What the model did, and whether it amounts to having done the task."""
     from workbench.database.db import session_scope
-    from workbench.database.models import Run, RunEvent, RunEventKind
+    from workbench.database.models import Run, RunEvent
+    from workbench.database.states import RunEventKind
 
     with session_scope() as db:
         run = db.get(Run, run_id)
@@ -293,6 +299,7 @@ def report(run_id: int, seconds: float) -> bool:
 
 
 def main() -> int:
+    """Set a model one small task and judge what it did."""
     configure_console_logging()
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

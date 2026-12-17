@@ -17,24 +17,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from workbench.app import app
+from workbench.database.base import Base
 from workbench.database.db import get_db, make_engine
-from workbench.database.models import (
-    Base,
-    Project,
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunPhase,
-    RunStatus,
-    Task,
-    TaskStatus,
-    User,
-)
+from workbench.database.models import Project, Run, RunEvent, Task, User
+from workbench.database.states import RunEventKind, RunPhase, RunStatus, TaskStatus
 from workbench.runs.activity import project_activity_fingerprint
 
 
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on the database the app is reading."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -64,6 +56,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
 
 @pytest.fixture
 def client(session: Session) -> TestClient:
+    """The app, over the temporary database."""
     return TestClient(app)
 
 
@@ -165,6 +158,7 @@ def test_a_conversation_run_also_moves_the_fingerprint(session: Session) -> None
 
 
 def test_an_unrelated_project_does_not_move_the_fingerprint(session: Session) -> None:
+    """An unrelated project does not move the fingerprint."""
     project = _project(session)
     before = project_activity_fingerprint(session, project.id)
 
@@ -186,6 +180,7 @@ def test_an_unrelated_project_does_not_move_the_fingerprint(session: Session) ->
 def test_the_route_serves_the_same_value_the_page_rendered_with(
     client: TestClient, session: Session
 ) -> None:
+    """The route serves the same value the page rendered with."""
     project = _project(session)
 
     page = client.get(f"/projects/{project.id}").text
@@ -197,6 +192,7 @@ def test_the_route_serves_the_same_value_the_page_rendered_with(
 def test_the_route_reflects_a_change_after_the_page_was_rendered(
     client: TestClient, session: Session
 ) -> None:
+    """The route reflects a change after the page was rendered."""
     project = _project(session)
     page = client.get(f"/projects/{project.id}").text
     rendered = re.search(r'data-activity-version="([^"]*)"', page)
