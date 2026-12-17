@@ -14,24 +14,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from workbench.agents.tests.helpers import at
-from workbench.config import DEFAULT_BACKEND
+from workbench.config.runs import DEFAULT_BACKEND
+from workbench.database.base import Base
 from workbench.database.db import make_engine
-from workbench.database.models import (
-    Base,
-    Project,
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunPhase,
-    RunStatus,
-    Task,
-    TaskStatus,
-    User,
-)
+from workbench.database.models import Project, Run, RunEvent, Task, User
+from workbench.database.states import RunEventKind, RunPhase, RunStatus, TaskStatus
 
 
 @pytest.fixture
 def session(tmp_path: Path) -> Iterator[Session]:
+    """A session on an empty database."""
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
@@ -44,6 +36,7 @@ def _project(user: User, url: str = "https://github.com/idm23/workbench") -> Pro
 
 
 def test_user_owns_projects(session: Session) -> None:
+    """A user's projects are reached from the user."""
     user = User(name="ian")
     session.add(_project(user))
     session.commit()
@@ -54,6 +47,7 @@ def test_user_owns_projects(session: Session) -> None:
 
 
 def test_created_at_is_populated_automatically(session: Session) -> None:
+    """A new row records when it was made."""
     user = User(name="ian")
     session.add(user)
     session.commit()
@@ -62,6 +56,7 @@ def test_created_at_is_populated_automatically(session: Session) -> None:
 
 
 def test_same_repo_twice_for_one_user_is_rejected(session: Session) -> None:
+    """One user cannot add the same repository twice."""
     user = User(name="ian")
     session.add_all([_project(user), _project(user)])
 
@@ -70,6 +65,7 @@ def test_same_repo_twice_for_one_user_is_rejected(session: Session) -> None:
 
 
 def test_two_users_may_each_add_the_same_repo(session: Session) -> None:
+    """Two users may each add the same repository."""
     session.add_all([_project(User(name="ian")), _project(User(name="jake"))])
     session.commit()
 
@@ -77,6 +73,7 @@ def test_two_users_may_each_add_the_same_repo(session: Session) -> None:
 
 
 def test_duplicate_user_name_is_rejected(session: Session) -> None:
+    """Two users cannot have the same name."""
     session.add_all([User(name="ian"), User(name="ian")])
 
     with pytest.raises(IntegrityError):
@@ -84,6 +81,7 @@ def test_duplicate_user_name_is_rejected(session: Session) -> None:
 
 
 def test_deleting_a_user_deletes_their_projects(session: Session) -> None:
+    """Deleting a user deletes their projects."""
     user = User(name="ian")
     session.add(_project(user))
     session.commit()
@@ -123,6 +121,7 @@ def _task(project: Project, title: str = "Do the thing", **kwargs: object) -> Ta
 
 @pytest.fixture
 def project(session: Session) -> Project:
+    """A project, with its user."""
     project = _project(User(name="ian"))
     session.add(project)
     session.commit()
@@ -130,6 +129,7 @@ def project(session: Session) -> Project:
 
 
 def test_task_defaults_to_open_at_the_top_level(session: Session, project: Project) -> None:
+    """A new task is open, with no parent."""
     task = _task(project)
     session.add(task)
     session.commit()
@@ -155,6 +155,7 @@ def test_status_is_stored_as_its_value_not_its_member_name(
 
 
 def test_status_comes_back_as_an_enum(session: Session, project: Project) -> None:
+    """A status read from the database is an enum member."""
     task = _task(project, status=TaskStatus.BLOCKED)
     session.add(task)
     session.commit()
@@ -168,6 +169,7 @@ def test_status_comes_back_as_an_enum(session: Session, project: Project) -> Non
 
 
 def test_deleting_a_task_deletes_its_children(session: Session, project: Project) -> None:
+    """Deleting a task deletes its children."""
     parent = _task(project, "parent")
     session.add(parent)
     session.commit()
@@ -181,6 +183,7 @@ def test_deleting_a_task_deletes_its_children(session: Session, project: Project
 
 
 def test_deleting_a_project_deletes_its_whole_task_tree(session: Session, project: Project) -> None:
+    """Deleting a project deletes its whole task tree."""
     parent = _task(project, "parent")
     session.add(parent)
     session.commit()
@@ -196,6 +199,7 @@ def test_deleting_a_project_deletes_its_whole_task_tree(session: Session, projec
 def test_deleting_a_task_deletes_its_runs_and_their_events(
     session: Session, project: Project
 ) -> None:
+    """Deleting a task deletes its runs and their events."""
     task = _task(project)
     session.add(task)
     session.commit()
@@ -213,6 +217,7 @@ def test_deleting_a_task_deletes_its_runs_and_their_events(
 
 
 def test_run_starts_queued_and_unfinished(session: Session, project: Project) -> None:
+    """A new run is queued, with no finish time."""
     task = _task(project)
     session.add(task)
     session.commit()
@@ -266,6 +271,7 @@ def test_one_sequence_number_per_run(session: Session, project: Project) -> None
 
 
 def test_two_runs_may_reuse_the_same_sequence_numbers(session: Session, project: Project) -> None:
+    """Two runs may reuse the same sequence numbers."""
     task = _task(project)
     session.add(task)
     session.commit()
@@ -286,6 +292,7 @@ def test_two_runs_may_reuse_the_same_sequence_numbers(session: Session, project:
 
 
 def test_a_task_cannot_belong_to_a_missing_project(session: Session) -> None:
+    """A task cannot belong to a missing project."""
     session.add(Task(project_id=9999, title="orphan"))
 
     with pytest.raises(IntegrityError):
@@ -334,6 +341,7 @@ def test_active_states_hold_a_concurrency_slot(status: RunStatus, active: bool) 
 
 
 def test_a_run_records_which_backend_produced_it(session: Session, project: Project) -> None:
+    """A run records which backend produced it."""
     task = _task(project)
     session.add(task)
     session.commit()
@@ -411,6 +419,7 @@ def test_project_backend_defaults_to_unset(session: Session, project: Project) -
 
 
 def test_project_can_override_the_backend(session: Session, project: Project) -> None:
+    """A project can name its own backend."""
     project.agent_backend = "something-else"
     session.commit()
     session.expire_all()
@@ -443,6 +452,7 @@ def test_event_kinds_are_workbenchs_vocabulary_not_an_sdks(
 
 
 def test_event_kind_is_stored_as_its_value(session: Session, project: Project) -> None:
+    """An event's kind is stored by its value rather than its name."""
     task = _task(project)
     session.add(task)
     session.commit()

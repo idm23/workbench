@@ -17,17 +17,10 @@ from sqlalchemy.orm import Session
 
 import workbench.services as services_module
 from workbench.app import app
+from workbench.database.base import Base
 from workbench.database.db import get_db, make_engine
-from workbench.database.models import (
-    Base,
-    Project,
-    Run,
-    RunEventKind,
-    RunPhase,
-    RunStatus,
-    Task,
-    User,
-)
+from workbench.database.models import Project, Run, Task, User
+from workbench.database.states import RunEventKind, RunPhase, RunStatus
 from workbench.runs.executors import SYSTEMD_EXECUTOR
 from workbench.runs.store import append_event
 from workbench.services import ServiceUnit, active_shells, running_services
@@ -41,11 +34,12 @@ def no_real_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
     happens to run on. The handful of tests that want the systemd branch
     turn it back on explicitly."""
     monkeypatch.setattr(services_module, "systemd_available", lambda: False)
-    monkeypatch.setattr("workbench.app.systemd_available", lambda: False)
+    monkeypatch.setattr("workbench.web.services.systemd_available", lambda: False)
 
 
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on the database the app is reading."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -75,10 +69,12 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
 
 
 def a_task(session: Session) -> Task:
+    """The one task there is."""
     return session.query(Task).one()
 
 
 def a_project(session: Session) -> Project:
+    """The one project there is."""
     return session.query(Project).one()
 
 
@@ -86,6 +82,7 @@ def a_project(session: Session) -> Project:
 
 
 def test_nothing_running_is_an_empty_list(session: Session) -> None:
+    """Nothing running is an empty list."""
     assert running_services(session) == []
 
 
@@ -110,6 +107,7 @@ def test_an_active_run_shows_up_without_systemd(session: Session) -> None:
 
 
 def test_a_finished_run_is_not_a_service(session: Session) -> None:
+    """A finished run is not a service."""
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.SUCCEEDED)
     session.add(run)
@@ -119,6 +117,7 @@ def test_a_finished_run_is_not_a_service(session: Session) -> None:
 
 
 def test_a_project_conversation_is_labelled_by_the_project(session: Session) -> None:
+    """A project conversation is labelled by the project."""
     project = a_project(session)
     run = Run(
         project_id=project.id,
@@ -198,6 +197,7 @@ def test_a_run_started_before_systemd_shows_unknown_rather_than_erroring(
 
 
 def test_status_class_reflects_state() -> None:
+    """A unit's style follows its state."""
     active = ServiceUnit(unit="a", label="a", active=True, state="active (running)")
     failed = ServiceUnit(unit="b", label="b", active=False, state="failed (failed)")
     resting = ServiceUnit(unit="c", label="c", active=False, state="inactive (dead)")
@@ -229,6 +229,8 @@ def test_show_parses_a_batched_systemctl_call(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_show_with_no_units_skips_the_call_entirely(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no units to ask about, `systemctl` is not run."""
+
     def fail(*_a: object, **_k: object) -> Never:
         pytest.fail("systemctl should not be invoked for an empty unit list")
 
@@ -253,6 +255,7 @@ def _running_run(session: Session) -> Run:
 
 
 def test_an_unresolved_bash_call_is_a_shell_in_progress(session: Session) -> None:
+    """An unresolved Bash call is a shell in progress."""
     run = _running_run(session)
     append_event(
         session,
@@ -269,6 +272,7 @@ def test_an_unresolved_bash_call_is_a_shell_in_progress(session: Session) -> Non
 
 
 def test_a_resolved_bash_call_is_not_shown(session: Session) -> None:
+    """A resolved Bash call is not shown."""
     run = _running_run(session)
     append_event(
         session,
@@ -284,6 +288,7 @@ def test_a_resolved_bash_call_is_not_shown(session: Session) -> None:
 
 
 def test_a_non_bash_tool_call_is_never_a_shell(session: Session) -> None:
+    """Only a Bash call counts as a shell."""
     run = _running_run(session)
     append_event(
         session,
@@ -296,6 +301,7 @@ def test_a_non_bash_tool_call_is_never_a_shell(session: Session) -> None:
 
 
 def test_only_the_newest_unresolved_call_is_shown(session: Session) -> None:
+    """Only the newest unresolved call is shown."""
     run = _running_run(session)
     append_event(
         session,
@@ -318,6 +324,7 @@ def test_only_the_newest_unresolved_call_is_shown(session: Session) -> None:
 
 
 def test_a_finished_runs_events_are_never_scanned(session: Session) -> None:
+    """A finished run's events are never scanned."""
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.SUCCEEDED)
     session.add(run)
@@ -333,6 +340,7 @@ def test_a_finished_runs_events_are_never_scanned(session: Session) -> None:
 
 
 def test_a_shells_label_matches_its_runs(session: Session) -> None:
+    """A shell is labelled the same way as its run."""
     run = _running_run(session)
     append_event(
         session,
@@ -349,10 +357,12 @@ def test_a_shells_label_matches_its_runs(session: Session) -> None:
 
 @pytest.fixture
 def client(session: Session) -> TestClient:
+    """The app, over the temporary database."""
     return TestClient(app)
 
 
 def test_the_services_page_renders_with_nothing_running(client: TestClient) -> None:
+    """The services page renders with nothing running."""
     page = client.get("/services").text
 
     assert "Nothing running" in page
@@ -360,6 +370,7 @@ def test_the_services_page_renders_with_nothing_running(client: TestClient) -> N
 
 
 def test_the_services_page_lists_an_active_run(client: TestClient, session: Session) -> None:
+    """The services page lists an active run."""
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.RUNNING)
     run.executor = "local-process"
@@ -374,6 +385,7 @@ def test_the_services_page_lists_an_active_run(client: TestClient, session: Sess
 
 
 def test_the_services_page_shows_a_shell_in_progress(client: TestClient, session: Session) -> None:
+    """The services page shows a shell in progress."""
     task = a_task(session)
     run = Run(task_id=task.id, phase=RunPhase.EXECUTE, backend="claude", status=RunStatus.RUNNING)
     session.add(run)
@@ -391,4 +403,5 @@ def test_the_services_page_shows_a_shell_in_progress(client: TestClient, session
 
 
 def test_the_home_page_links_to_it(client: TestClient) -> None:
+    """The home page links to it."""
     assert 'href="/services"' in client.get("/").text

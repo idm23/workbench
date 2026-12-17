@@ -38,6 +38,20 @@ Runs on an always-on Ubuntu box, reachable only over Tailscale.
 > on-demand spawning will sit on top of, not that feature itself.
 > See `README.md` for what is actually live.
 
+## How the code is laid out
+
+Two rules, both held by CI:
+
+- **No code file is longer than 600 lines**, tests and templates included. A file that gets
+  there is split by topic into a package whose names say what is in it. Migrations are
+  generated, so they are exempt.
+- **Every public function has a docstring**, in numpy format. Tests, fixtures, test helpers
+  and properties get one sentence.
+
+The modules a process starts from keep their names, and each has a package beside it holding
+its steps: `install_node.py` and `node/`, `deploy.py` and `rollout/`, `doctor.py` and
+`health/`, `app.py` and `web/`. What every installer shares is in `setup/`.
+
 ## Reproducibility is a project goal
 
 A fresh Ubuntu Server 26.04 machine, a `git clone`, and `./install.sh` must produce a
@@ -90,7 +104,7 @@ installer, and the deployment is relocated to `/srv/<service name>` and chowned 
 That location is forced rather than chosen: Ubuntu creates home directories mode 0750,
 so a checkout under a person's home is one a separate account cannot even traverse.
 Keeping the checkout *owned by* the service account is what lets
-`install._service_passwd()` and `deploy.repo_owner()` stay as they are — both already
+`setup.system.service_passwd()` and `rollout.commands.repo_owner()` stay as they are — both already
 read the checkout's owner, so nothing needs a `getpwnam` in the render path and no
 machine lacking the account goes red.
 
@@ -124,8 +138,8 @@ three things exist specifically to keep a later switch cheap:
 
 That adapter now exists. `workbench/agents/` is the seam: `protocol.py` defines what
 Workbench asks for and accepts back, `registry.py` turns a backend name into an
-implementation, and `agents/claude.py` is the only module in the repository permitted to
-import an agent SDK. It translates into `RunEventKind` and returns an opaque resume token,
+implementation, and `agents/claude.py`, with its parts in `agents/claude_sdk/`, is the
+only code in the repository permitted to import an agent SDK. It translates into `RunEventKind` and returns an opaque resume token,
 so nothing above it can tell which vendor answered.
 
 **A second backend now exists, which is the first evidence any of this works.**
@@ -138,7 +152,7 @@ all. The seam constrains it exactly as it constrains the runner.
 Four things it does differently, each forced rather than chosen:
 
 - **There is no agent on the other end, only a model**, so Workbench supplies the tools
-  (`agents/tools.py`), drives the turn loop, and decides when the run is over. That is the
+  (`agents/tools.py`, over `agents/toolset/`), drives the turn loop, and decides when the run is over. That is the
   real cost of the backend and also its one advantage: what the agent can do is a list in
   one file rather than a vendor's decision.
 - **The plan phase is read-only by absence.** Claude gets that from the SDK's plan mode;
@@ -352,8 +366,8 @@ Turning either off is choosing the first option in its list again.
 
 **And now the choice is made per run, not only per project.** `projects.allowed_agents`
 restricts which `backend` or `backend:login` pairs may run a project at all —
-`lifecycle.agent_allowed` enforces the exact pair, so a bare `claude` entry never also
-covers a named login — and `lifecycle.agent_choices` turns that same list, or (with no
+`choosing.agent_allowed` enforces the exact pair, so a bare `claude` entry never also
+covers a named login — and `choosing.agent_choices` turns that same list, or (with no
 list) every backend on the machine plus a named Claude login for each one signed in here,
 into what a person is actually offered. The Plan/Execute forms on the project page show it
 as a `<select>` when there is more than one option — labelled `Claude (default login)`,
@@ -373,7 +387,7 @@ than replacing it, so the `CLAUDE_CONFIG_DIR` set on the command line rides alon
 login and the credential lands in that login's own directory rather than the default one.
 
 **Runs bill a subscription, not the metered API.** Chosen deliberately, and the
-default in `config.py` rather than a convention someone has to remember.
+default in `config/agent.py` rather than a convention someone has to remember.
 
 The thing being defended against is silence. Both credentials are read from the process
 environment, so an `ANTHROPIC_API_KEY` arriving for any reason — exported in a shell,
@@ -403,7 +417,7 @@ Three consequences that shaped code:
   own token valuation. Useful for spotting a runaway run, misleading if read as money.
 
 None of this is Claude-specific by construction: `API_CREDENTIAL_VARS` is a list in
-`config.py`, and the next backend adds its own spelling to it.
+`config/agent.py`, and the next backend adds its own spelling to it.
 
 **A standing, remote-controllable Claude session now runs on the head, independent of
 any run.** Narrower than #66 on purpose — #66 is homebox-core spawning agents on demand;
@@ -458,12 +472,12 @@ the unit's own restart loop is relied on for anything.
 is more careful: `converge_remote_control_unit` only `try-restart`s it when the rendered
 template itself differs — restarting it on every deploy tick, the way `workbench.service`
 is, would interrupt a person's live session for a change that has nothing to do with this
-unit at all. Mirrors `install_node.converge_client_unit`'s own restraint, from the other
+unit at all. Mirrors `node.client.converge_client_unit`'s own restraint, from the other
 end: a changed unit nobody restarts is a unit still running what it was before the change.
 **The deployer enables it once, because otherwise nothing did.** A head that got this
 unit from the timer had the file and nothing more: `disabled`, never started, for ten
 days, and not even a reboot would have helped, because nothing had linked it into a
-target. `deploy.converge_remote_control_enabled` runs `enable --now` the first time and
+target. `rollout.sessions.converge_remote_control_enabled` runs `enable --now` the first time and
 records that in `data/remote-control-enabled`, so a session someone later disables by
 hand stays disabled. The directory it works in is converged on every tick before that — the
 installer was the only thing that made it, and the first start the deployer ever caused
@@ -479,7 +493,7 @@ to make, not a default this task should have smuggled in.
 
 **And now each project has one too, signed in as the project's own account.**
 `workbench-project-session@<project id>.service` works in that project's clone, as
-`lifecycle.project_claude_login`: a Claude login named by `agent_backend`, else the
+`choosing.project_claude_login`: a Claude login named by `agent_backend`, else the
 default login, else — for a project whose `allowed_agents` excludes the default, which is
 how `Pivot-Robots/pivot` says "the work account" — the first named Claude login it lists.
 A session under any other login would be one `agent_allowed` refuses a run for. Three
@@ -805,7 +819,7 @@ real thing since: 1080p60 costs about 40% of the Pi, leaving ~59% idle at 42°C 
 nothing at this resolution.
 
 **The role is one recorded fact, and three things read it.** `install_node` writes
-`data/role`, `config.role()` reads it, and `install.units()`, `deploy.rebuild_and_restart()`
+`data/role`, `config.machine.role()` reads it, and `setup.unit_files.units()`, `rollout.rebuild.rebuild_and_restart()`
 and `doctor.checks_for_this_machine()` all key off that one answer. A file rather than
 `Environment=` in a unit, because the question is asked by things nobody started from a
 unit — `python -m workbench.doctor` run by hand on a node has to answer as a node, and an
@@ -820,7 +834,7 @@ would report a missing deploy key, a missing pull request token and an unauthent
 agent — all correct, none actionable, which is the fastest way to teach someone to skim
 the one report that matters.
 
-**The installer is split by name, not by flag.** `install.py` is what both share and has
+**The installer is split by name, not by flag.** `setup/` is what both share and has
 no `main()` at all; `install_core.py` and `install_node.py` are the two flows. The
 alternative was one `main()` with a role branch threaded through it, which is the version
 where you cannot read half without holding the other half in your head. Two mechanics
@@ -1011,7 +1025,7 @@ reach anything through it.
   instance's database and grants its directory, because the runner records events there
   — and every command the agent ran used to inherit both, so an `alembic upgrade head`
   typed in a worktree applied that branch's unreviewed migration to production. The
-  database is the one file GitHub cannot give back. `config.agent_environment(worktree=)`
+  database is the one file GitHub cannot give back. `config.agent.agent_environment(worktree=)`
   now points the variable at a scratch database per worktree, for `run_command`, the
   Claude CLI and the project's setup command alike, and `remove_worktree` deletes it.
   Overridden rather than unset: unset, code imported from the deployment's own virtualenv
@@ -1230,19 +1244,19 @@ virtualenv, the database, or that account's home. Doing any of it as root leaves
 root-owned files the unprivileged service can no longer write, which surfaces later as a
 service that starts and then cannot save anything.
 
-That drop lives in `install.service_run` and `deploy._run` delegates to it. One copy on
+That drop lives in `setup.system.service_run` and `rollout.commands.run_step` delegates to it. One copy on
 purpose: two spellings of "become the service account" is two places for it to drift, and
 the drifting one would be creating root-owned files in a directory the service must
 write. It uses `subprocess`'s own `user=` rather than `runuser`, because runuser opens a
 PAM session and PAM logs every one — three lines per command into the journal that is the
 only place a bad deploy explains itself.
 
-For the same reason `install.service_user()` reads the *checkout's owner* rather than the
+For the same reason `setup.system.service_user()` reads the *checkout's owner* rather than the
 current euid — reading the euid would silently re-render every unit with `User=root` on
 the first automatic deploy, handing an agent a root shell. Now that the checkout is owned
 by the service account, that indirection is load-bearing rather than incidental.
 
-**`install.py` imports nothing but the standard library**, and that is a constraint rather
+**`setup/` imports nothing but the standard library**, and that is a constraint rather
 than an aesthetic. It runs *before* a virtualenv exists, because one of the first things
 it decides is whether this checkout is where the deployment belongs — and building a few
 hundred megabytes of environment in a directory it is about to abandon is the one cost

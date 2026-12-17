@@ -43,7 +43,7 @@ Sections in `[brackets]`, `key=value`, `#` for comments. Same family as `alembic
 - **Unknown keys are ignored with a warning, not an error.** Typo `Restart=alwyas` and
   systemd shrugs; the service silently never restarts.
 
-That last property is why `tests/test_units.py` shells out to `systemd-analyze verify`.
+That last property is why `tests/units/test_units.py` shells out to `systemd-analyze verify`.
 Breaking a template on purpose confirmed it catches `Unknown key name 'OnUnitActiveSecc'`
 — a test that only ever passes proves nothing.
 
@@ -53,7 +53,7 @@ Reference: `man systemd.unit`, `man systemd.service`, `man systemd.timer`, and
 ## Two unrelated things are called "template"
 
 `deploy/*.template` here are **ours**: plain unit files with `__PLACEHOLDER__` markers,
-substituted by `install.py:render_unit()` at install time. systemd never sees a placeholder.
+substituted by `setup/unit_files.py:render_unit()` at install time. systemd never sees a placeholder.
 
 systemd's own **template units** use `@` in the filename and `%i` inside, so
 `systemctl start workbench@8788` instantiates one file many times. Genuinely close to the
@@ -314,14 +314,14 @@ loaded *then*, so a mismatch between the two is visible in the trace itself.
 **A deferred import is a decision about which version of the code runs, not just when it
 loads.** Anywhere a process outlives a change to its own source, every module it will
 ever need must be imported before the change lands. `deploy.py` now imports
-`workbench.install` at module scope, so both halves are always from the same commit — the
+the installer's modules (today `workbench.setup`) at module scope, so both halves are always from the same commit — the
 old one — and the deploy after it converges. That the deployer runs one commit behind is
 already the documented design; the lazy import was quietly opting one module out of it.
 
 It happened again through `install_node`, the first deploy to a gaming node after it
 gained a window manager: `cannot import name 'CLIENT_UNIT_NAME' from 'workbench.config'`.
-So the rule is now a test rather than a note. `test_deploy.py` fails if `deploy.py`
-imports any `workbench` module inside a function.
+So the rule is now a test rather than a note. `test_deploy_service.py` fails if `deploy.py`
+or any module it deploys with imports a `workbench` module inside a function.
 
 The preflight (`import workbench.app` in a throwaway subprocess) could not have caught
 this, and it is worth understanding why: in a *fresh* process the new code imports
@@ -436,7 +436,7 @@ or transcribe the file?
 
 One practical note for writing those assertions: these templates carry long comments that
 name the directives they argue against, so "absent" has to mean absent from the
-configuration rather than unmentioned in the prose. `directives()` in `test_units.py`
+configuration rather than unmentioned in the prose. `directives()` in `units_support.py`
 strips comments for exactly that reason.
 
 ### And a coda, twenty minutes later

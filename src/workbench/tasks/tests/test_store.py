@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.database.base import Base
 from workbench.database.db import make_engine
-from workbench.database.models import Base, Project, Task, TaskStatus, User
+from workbench.database.models import Project, Task, User
+from workbench.database.states import TaskStatus
 from workbench.tasks import (
     WrongProject,
     archive_task,
@@ -25,6 +27,7 @@ from workbench.tasks.store import branch_choices_for, descendants
 
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on an empty database."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -35,6 +38,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
 
 @pytest.fixture
 def project(session: Session) -> Project:
+    """A project, with its user."""
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -47,6 +51,7 @@ def project(session: Session) -> Project:
 
 
 def test_a_new_task_starts_open_at_the_top(session: Session, project: Project) -> None:
+    """A new task starts open at the top."""
     task = create_task(session, project, title="Do the thing")
 
     assert isinstance(task, Task)
@@ -56,6 +61,7 @@ def test_a_new_task_starts_open_at_the_top(session: Session, project: Project) -
 
 
 def test_titles_and_bodies_are_trimmed(session: Session, project: Project) -> None:
+    """Titles and bodies are trimmed."""
     task = create_task(session, project, title="  padded  ", body="  detail  ")
 
     assert isinstance(task, Task)
@@ -72,6 +78,7 @@ def test_an_empty_body_is_stored_as_null(session: Session, project: Project) -> 
 
 
 def test_position_increments_within_the_sibling_group(session: Session, project: Project) -> None:
+    """A new task is placed after its siblings."""
     first = create_task(session, project, title="first")
     second = create_task(session, project, title="second")
     assert isinstance(first, Task) and isinstance(second, Task)
@@ -95,6 +102,7 @@ def test_a_subtask_is_positioned_among_its_siblings_not_the_project(
 
 
 def test_a_parent_from_another_project_is_refused(session: Session, project: Project) -> None:
+    """A parent from another project is refused."""
     other = Project(
         user=User(name="jake"),
         owner="idm23",
@@ -112,10 +120,12 @@ def test_a_parent_from_another_project_is_refused(session: Session, project: Pro
 
 
 def test_a_missing_parent_is_refused(session: Session, project: Project) -> None:
+    """A missing parent is refused."""
     assert isinstance(create_task(session, project, title="x", parent_id=9999), WrongProject)
 
 
 def test_status_changes_persist(session: Session, project: Project) -> None:
+    """Status changes persist."""
     task = create_task(session, project, title="x")
     assert isinstance(task, Task)
 
@@ -128,6 +138,7 @@ def test_status_changes_persist(session: Session, project: Project) -> None:
 
 
 def test_deleting_returns_the_title_for_the_message(session: Session, project: Project) -> None:
+    """Deleting returns the title for the message."""
     task = create_task(session, project, title="Ship it")
     assert isinstance(task, Task)
 
@@ -135,6 +146,7 @@ def test_deleting_returns_the_title_for_the_message(session: Session, project: P
 
 
 def test_deleting_takes_the_children(session: Session, project: Project) -> None:
+    """Deleting takes the children."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     create_task(session, project, title="child", parent_id=parent.id)
@@ -147,6 +159,7 @@ def test_deleting_takes_the_children(session: Session, project: Project) -> None
 def test_descendants_is_depth_first_and_includes_the_task(
     session: Session, project: Project
 ) -> None:
+    """A task's descendants start with itself, and come depth first."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -163,6 +176,7 @@ def test_descendants_is_depth_first_and_includes_the_task(
 def test_archiving_returns_the_title_and_sets_a_timestamp(
     session: Session, project: Project
 ) -> None:
+    """Archiving returns the title and sets a timestamp."""
     task = create_task(session, project, title="Ship it")
     assert isinstance(task, Task)
 
@@ -171,6 +185,7 @@ def test_archiving_returns_the_title_and_sets_a_timestamp(
 
 
 def test_archiving_takes_the_whole_subtree(session: Session, project: Project) -> None:
+    """Archiving takes the whole subtree."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -196,6 +211,7 @@ def test_archiving_does_not_touch_status(session: Session, project: Project) -> 
 
 
 def test_unarchiving_restores_the_same_subtree(session: Session, project: Project) -> None:
+    """Unarchiving restores the same subtree."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     child = create_task(session, project, title="child", parent_id=parent.id)
@@ -212,6 +228,7 @@ def test_unarchiving_restores_the_same_subtree(session: Session, project: Projec
 
 
 def test_branch_choices_finds_a_branched_sibling(session: Session, project: Project) -> None:
+    """A sibling with a branch can be built on."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -224,6 +241,7 @@ def test_branch_choices_finds_a_branched_sibling(session: Session, project: Proj
 
 
 def test_branch_choices_excludes_the_task_itself(session: Session, project: Project) -> None:
+    """A task cannot be built on itself."""
     task = create_task(session, project, title="solo")
     assert isinstance(task, Task)
     task.branch = "workbench/task-1-solo"
@@ -233,6 +251,7 @@ def test_branch_choices_excludes_the_task_itself(session: Session, project: Proj
 
 
 def test_branch_choices_excludes_unbranched_tasks(session: Session, project: Project) -> None:
+    """A task with no branch cannot be built on."""
     parent = create_task(session, project, title="parent")
     assert isinstance(parent, Task)
     sibling = create_task(session, project, title="sibling", parent_id=parent.id)
@@ -243,6 +262,7 @@ def test_branch_choices_excludes_unbranched_tasks(session: Session, project: Pro
 
 
 def test_branch_choices_ignores_a_different_tree(session: Session, project: Project) -> None:
+    """A task in another tree cannot be built on."""
     tree_a = create_task(session, project, title="tree a")
     assert isinstance(tree_a, Task)
     task = create_task(session, project, title="task in tree a", parent_id=tree_a.id)

@@ -10,7 +10,7 @@
 # Any of them joins the home tailnet unattended given --tailscale-auth-key.
 #
 # This script exists only to get `uv` onto the machine. Everything else lives
-# in src/workbench/install.py, which is Python: testable, and able to import
+# in src/workbench/setup/, which is Python: testable, and able to import
 # the application's own configuration instead of duplicating the port and
 # database path here where they could drift.
 #

@@ -1,0 +1,77 @@
+{# Which agent works this project, and where to go when it runs out of window.
+   Here rather than in a settings page the app does not have, and both together
+   because the second is meaningless without the first. #}
+<details class="task-note foldable" style="margin-bottom: 1.25rem;">
+  <summary class="sub">
+    Agent: <span class="mono">{{ project.agent_backend or backend_default }}</span>
+    {%- if project.fallback_backend %}, falling back to
+      <span class="mono">{{ project.fallback_backend }}</span>{% endif %}
+  </summary>
+  <form method="post" action="/projects/{{ project.id }}/backend"
+        style="display: flex; gap: .5rem; align-items: flex-end; flex-wrap: wrap;">
+    <div>
+      <label for="backend">Run tasks with</label>
+      <select name="backend" id="backend" style="width: auto; margin-bottom: 0;">
+        <option value="" {{ 'selected' if not project.agent_backend }}>
+          this machine's default ({{ backend_default }})
+        </option>
+        {% for name in backends %}
+          <option value="{{ name }}" {{ 'selected' if name == project.agent_backend }}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="fallback">When rate limited</label>
+      <select name="fallback" id="fallback" style="width: auto; margin-bottom: 0;">
+        <option value="" {{ 'selected' if not project.fallback_backend }}>wait for the window</option>
+        {% for name in backends %}
+          <option value="{{ name }}" {{ 'selected' if name == project.fallback_backend }}>use {{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="slim" type="submit">Save</button>
+  </form>
+  {# Run in each task's worktree before an agent starts, as the service
+     account, from inside that worktree — which is why paths in it should be
+     relative: see `set_project_setup`. #}
+  <form method="post" action="/projects/{{ project.id }}/setup" style="margin-top: .75rem;">
+    <label for="setup_command">Before each run, in the task's worktree</label>
+    <input type="text" name="setup_command" id="setup_command" class="mono"
+           value="{{ project.setup_command or '' }}"
+           placeholder="e.g. uv sync --frozen" style="margin-bottom: .5rem;">
+    <button class="slim" type="submit">Save setup</button>
+  </form>
+  {# Which backend/login pairs may run this project at all. Enforced by
+     `start_run` — see `agent_allowed` in runs/choosing.py. Empty means any. #}
+  <form method="post" action="/projects/{{ project.id }}/agents" style="margin-top: .75rem;">
+    <label for="allowed_agents">Agents allowed on this project (one per line; empty means any)</label>
+    <textarea name="allowed_agents" id="allowed_agents" rows="3" class="mono"
+              style="margin-bottom: .5rem;">{{ (project.allowed_agents or []) | join("\n") }}</textarea>
+    <button class="slim" type="submit">Save allowed agents</button>
+  </form>
+  {# Who carries out approved plans, and who rechecks finished work before a
+     pull request opens. The first option in each list is off, and off is how
+     every project behaved before these existed. #}
+  <form method="post" action="/projects/{{ project.id }}/handoff" style="margin-top: .75rem;
+        display: flex; gap: .5rem; align-items: flex-end; flex-wrap: wrap;">
+    <div>
+      <label for="execute_agent">Execute approved plans with</label>
+      <select name="execute_agent" id="execute_agent" style="width: auto; margin-bottom: 0;">
+        <option value="" {{ 'selected' if not project.execute_agent }}>whoever planned it</option>
+        {% for value, label in agent_options %}
+          <option value="{{ value }}" {{ 'selected' if value == project.execute_agent }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="review_agent">Recheck finished work with</label>
+      <select name="review_agent" id="review_agent" style="width: auto; margin-bottom: 0;">
+        <option value="" {{ 'selected' if not project.review_agent }}>nobody — publish straight away</option>
+        {% for value, label in reviewer_options %}
+          <option value="{{ value }}" {{ 'selected' if value == project.review_agent }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="slim" type="submit">Save</button>
+  </form>
+</details>

@@ -40,13 +40,21 @@ ERROR = "error"
 class XInput(Protocol):
     """What replaying input needs from an X display."""
 
-    def key(self, keycode: int, pressed: bool) -> None: ...
+    def key(self, keycode: int, pressed: bool) -> None:
+        """Press or release a key."""
+        ...
 
-    def button(self, button: int, pressed: bool) -> None: ...
+    def button(self, button: int, pressed: bool) -> None:
+        """Press or release a mouse button."""
+        ...
 
-    def move(self, x: int, y: int) -> None: ...
+    def move(self, x: int, y: int) -> None:
+        """Put the pointer somewhere on the screen."""
+        ...
 
-    def flush(self) -> None: ...
+    def flush(self) -> None:
+        """Send what has been asked for so far."""
+        ...
 
 
 class Injector:
@@ -60,7 +68,13 @@ class Injector:
         self._buttons: set[int] = set()
 
     def handle(self, line: str) -> None:
-        """Apply one line. A line this does not understand is ignored."""
+        """Apply one line. A line this does not understand is ignored.
+
+        Parameters
+        ----------
+        line : str
+            The line.
+        """
         parts = line.split()
         if not parts:
             return
@@ -82,6 +96,7 @@ class Injector:
         self._display.flush()
 
     def release_all(self) -> None:
+        """Let go of every key and button still held."""
         for keycode in sorted(self._keys):
             self._display.key(keycode, False)
         for button in sorted(self._buttons):
@@ -131,20 +146,59 @@ class XTestDisplay:
         self.height: int = x11.XDisplayHeight(self._handle, self.screen)
 
     def key(self, keycode: int, pressed: bool) -> None:
+        """Press or release a key.
+
+        Parameters
+        ----------
+        keycode : int
+            The key.
+        pressed : bool
+            Whether it went down rather than up.
+        """
         self._xtst.XTestFakeKeyEvent(self._handle, keycode, int(pressed), 0)
 
     def button(self, button: int, pressed: bool) -> None:
+        """Press or release a mouse button.
+
+        Parameters
+        ----------
+        button : int
+            The mouse button.
+        pressed : bool
+            Whether it went down rather than up.
+        """
         self._xtst.XTestFakeButtonEvent(self._handle, button, int(pressed), 0)
 
     def move(self, x: int, y: int) -> None:
+        """Put the pointer somewhere on the screen.
+
+        Parameters
+        ----------
+        x : int
+            Across, in pixels.
+        y : int
+            Down, in pixels.
+        """
         self._xtst.XTestFakeMotionEvent(self._handle, self.screen, x, y, 0)
 
     def flush(self) -> None:
+        """Send what has been asked for so far."""
         self._x11.XFlush(self._handle)
 
 
 def open_display(name: str) -> XTestDisplay | str:
-    """The display, or why it could not be opened."""
+    """The display, or why it could not be opened.
+
+    Parameters
+    ----------
+    name : str
+        The display's name.
+
+    Returns
+    -------
+    XTestDisplay | str
+        The display, or the reason.
+    """
     try:
         x11 = ctypes.CDLL("libX11.so.6")
         xtst = ctypes.CDLL("libXtst.so.6")
@@ -184,7 +238,19 @@ def open_display(name: str) -> XTestDisplay | str:
 
 
 def serve(display: XInput, width: int, height: int, lines: TextIO) -> None:
-    """Replay every line until the input ends, then let go of everything."""
+    """Replay every line until the input ends, then let go of everything.
+
+    Parameters
+    ----------
+    display : XInput
+        The X display.
+    width : int
+        The screen's width, in pixels.
+    height : int
+        The screen's height, in pixels.
+    lines : TextIO
+        Where the lines come from.
+    """
     injector = Injector(display, width, height)
     try:
         for line in lines:
@@ -194,6 +260,18 @@ def serve(display: XInput, width: int, height: int, lines: TextIO) -> None:
 
 
 def main(argv: list[str]) -> int:
+    """Open the display, say how big it is, and replay what arrives on standard input.
+
+    Parameters
+    ----------
+    argv : list[str]
+        The display's name, if it is not `:0`.
+
+    Returns
+    -------
+    int
+        The exit code.
+    """
     name = argv[0] if argv else ":0"
     opened = open_display(name)
     if isinstance(opened, str):

@@ -23,9 +23,10 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from workbench.config import repo_root
+from workbench.config.paths import repo_root
 from workbench.database.db import make_engine
-from workbench.database.models import Project, Run, RunEvent, RunPhase, Task, User
+from workbench.database.models import Project, Run, RunEvent, Task, User
+from workbench.database.states import RunPhase
 
 
 @contextmanager
@@ -65,6 +66,7 @@ def revisions(config: Config) -> list[str]:
 
 
 def database_of(config: Config) -> Path:
+    """The database a migration test's configuration points at."""
     database = config.attributes["database_path"]
     assert isinstance(database, Path)
     return database

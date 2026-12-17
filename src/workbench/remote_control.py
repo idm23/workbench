@@ -30,8 +30,12 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from workbench.agents.claude import cli_config_file, remote_control_argv, skip_first_run_setup
-from workbench.config import agent_environment
+from workbench.agents.claude_sdk.standing_session import (
+    cli_config_file,
+    remote_control_argv,
+    skip_first_run_setup,
+)
+from workbench.config.agent import agent_environment
 from workbench.logs import configure_console_logging
 from workbench.project_sessions import read_spec
 
@@ -58,6 +62,18 @@ def _enter_project(project_id: int) -> str | None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Become a standing session: this machine's own, or a project's.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None, default None
+        The command line, without the program's name.
+
+    Returns
+    -------
+    int
+        The exit code.
+    """
     configure_console_logging()
     args = sys.argv[1:] if argv is None else argv
 

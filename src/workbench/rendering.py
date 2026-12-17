@@ -75,6 +75,16 @@ def render_markdown(text: str | None) -> Markup:
     `None` or empty input renders as empty `Markup` rather than raising, so a
     template can pipe an optional field straight through this filter without
     its own `{% if %}` guard.
+
+    Parameters
+    ----------
+    text : str | None
+        The text.
+
+    Returns
+    -------
+    Markup
+        The HTML.
     """
     if not text:
         return Markup("")

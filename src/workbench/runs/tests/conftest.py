@@ -12,8 +12,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.database.base import Base
 from workbench.database.db import get_engine, get_session_factory, reset_engine
-from workbench.database.models import Base, Project, Run, RunPhase, Task, User
+from workbench.database.models import Project, Run, Task, User
+from workbench.database.states import RunPhase
 from workbench.git.worktrees import clone_path_for
 from workbench.runs.store import create_run
 
@@ -49,6 +51,7 @@ def db(data_dir: Path) -> Iterator[Session]:
 
 @pytest.fixture
 def task(db: Session) -> Task:
+    """A task in a project that names a real repository."""
     project = Project(
         user=User(name="ian"),
         owner="idm23",
@@ -82,4 +85,5 @@ def checkout(task: Task) -> Path:
 
 @pytest.fixture
 def run(db: Session, task: Task) -> Run:
+    """A queued execute run on that task."""
     return create_run(db, task, RunPhase.EXECUTE, backend="fake")

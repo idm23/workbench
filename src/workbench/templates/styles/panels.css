@@ -1,0 +1,88 @@
+  /* Setup warnings. Above the rate-limit panel deliberately: a window that is
+     80% spent still lets an agent run, and a backend with no credential does
+     not — so a setup problem outranks a usage gauge. Two states rather than
+     one, because "nobody can reach this from a phone" and "no agent can run"
+     are not the same size of problem. */
+  .setup { margin-bottom: var(--space-5); }
+  .setup-item {
+    border: 1px solid var(--rule);
+    border-left-width: 3px;
+    border-radius: var(--radius-md);
+    padding: var(--space-3) var(--space-3);
+    margin-bottom: var(--space-3);
+    box-shadow: 0 1px 2px var(--shadow-soft);
+  }
+  .setup-item.urgent { border-left-color: var(--danger); background: var(--danger-bg); }
+  .setup-item.todo { border-left-color: var(--muted); background: var(--notice-bg); }
+  .setup-title { font-weight: 650; }
+  .setup-item.urgent .setup-title { color: var(--danger); }
+  .setup-detail {
+    color: var(--muted);
+    font-size: var(--text-xs);
+    margin-top: .15rem;
+    /* Details carry newlines — a deploy key's is a pasteable public half. */
+    white-space: pre-wrap;
+  }
+  .setup-fix {
+    margin-top: var(--space-2);
+    font-size: var(--text-xs);
+    /* Long commands scroll rather than widening the page. A body that scrolls
+       sideways on a phone is the one layout failure that ruins every page. */
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  /* Rate limits. Runs bill a subscription, so a window is the thing that
+     actually runs out — and it is shared with everything else on the account,
+     which is why this sits on every page rather than on a run's own. */
+  .limits {
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-5);
+    background: var(--panel);
+    box-shadow: 0 1px 2px var(--shadow-soft);
+  }
+  .limits-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-3);
+    font-size: var(--text-2xs);
+    text-transform: uppercase;
+    letter-spacing: .07em;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .limits-empty { color: var(--muted); font-size: var(--text-xs); margin: var(--space-2) 0 0; }
+  .limit { margin-top: var(--space-2); }
+  .limit-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--space-3);
+    font-size: var(--text-xs);
+  }
+  .limit-name { color: var(--fg); }
+  .limit-meta { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+  /* A meter rather than a progress bar: this is a measurement against a known
+     maximum, not a task advancing, and screen readers say so. */
+  .meter {
+    display: block;
+    width: 100%;
+    height: .4rem;
+    margin-top: var(--space-1);
+    border-radius: 999px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .meter > span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--muted);
+  }
+  .limit.warning .meter > span { background: var(--accent); }
+  .limit.warning .limit-meta { color: var(--accent); }
+  .limit.exhausted .meter > span { background: var(--danger); }
+  .limit.exhausted .limit-meta { color: var(--danger); font-weight: 650; }

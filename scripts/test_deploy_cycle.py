@@ -6,7 +6,7 @@
 
 This is the coverage nothing else provides. `test_fresh_install.py` runs in a
 container, which has no systemd and therefore skips units, the timer, and the
-entire deploy path; `tests/test_deploy.py` covers the git half but stops before
+entire deploy path; `tests/deploy/` covers the git half but stops before
 anything that needs root. `rebuild_and_restart()` — sync, preflight, migrate,
 reinstall units, restart, health check — is otherwise never executed by a test
 until it runs on the server for real.
@@ -62,16 +62,19 @@ class TestFailureError(Exception):
 
 
 def step(message: str) -> None:
+    """Announce the next stage of the test."""
     logger.info("\n%s", paint(BOLD, f"==> {message}"))
 
 
 def ok(message: str) -> None:
+    """Say that something held."""
     logger.info("  %s   %s", paint(GREEN, "ok"), message)
 
 
 def run(
     argv: Sequence[str], cwd: Path | None = None, check: bool = True
 ) -> subprocess.CompletedProcess:
+    """Run a command, capturing what it prints."""
     result = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
     if check and result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
@@ -80,6 +83,7 @@ def run(
 
 
 def git(*args: str, cwd: Path, check: bool = True) -> str:
+    """Run git in a checkout."""
     return run(["git", *args], cwd=cwd, check=check).stdout.strip()
 
 
@@ -127,6 +131,7 @@ def remove_tree(path: Path, attempts: int = 5) -> None:
 
 
 def systemctl(*args: str, check: bool = True) -> str:
+    """Run systemctl as root."""
     return run(["sudo", "systemctl", *args], check=check).stdout.strip()
 
 
@@ -209,6 +214,7 @@ def commit_to_origin(message: str, edit: Mapping[str, str]) -> str:
 
 
 def healthy(timeout: float = 30.0) -> bool:
+    """Wait for the test instance to answer."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -221,6 +227,7 @@ def healthy(timeout: float = 30.0) -> bool:
 
 
 def expect(condition: bool, description: str) -> None:
+    """Fail the test unless something holds."""
     if not condition:
         raise TestFailureError(description)
     ok(description)
@@ -238,6 +245,7 @@ SEEDED_USER = "deploy-cycle-witness"
 
 
 def seed_data() -> None:
+    """Put a user and a project in the test instance, for a deploy to preserve."""
     base = f"http://127.0.0.1:{PORT}"
     with httpx.Client(base_url=base, follow_redirects=True, timeout=15.0) as client:
         client.post("/users", data={"name": SEEDED_USER})
@@ -261,6 +269,7 @@ def seeded_data_present() -> bool:
 
 
 def install() -> None:
+    """Install the test instance with real systemd, and check that it came up."""
     step("Installing the test instance with real systemd")
     result = subprocess.run(["./install.sh"], cwd=CHECKOUT, env=deploy_env())
     if result.returncode != 0:
@@ -277,6 +286,7 @@ def install() -> None:
 
 
 def test_deploys_a_new_commit() -> None:
+    """A new commit on origin is pulled, served, and leaves the data alone."""
     step("Deploying a new commit")
     before = git("rev-parse", "HEAD", cwd=CHECKOUT)
     seed_data()
@@ -348,6 +358,7 @@ def test_the_polkit_rule_lets_the_service_account_start_a_run() -> None:
 
 
 def test_unit_changes_reach_systemd() -> None:
+    """A change to a unit template is reinstalled by the next deploy."""
     step("A changed unit template reaches /etc/systemd/system")
     template = (CHECKOUT / "deploy" / "workbench.service.template").read_text()
     marked = template.replace("[Install]", "# deploy-cycle-marker\n\n[Install]", 1)
@@ -425,6 +436,7 @@ def diagnose() -> None:
 
 
 def teardown() -> None:
+    """Remove the test instance: its units and its rule."""
     step("Removing the test instance")
     systemctl("disable", "--now", f"{DEPLOYER}.timer", check=False)
     systemctl("disable", "--now", SERVICE, check=False)
@@ -445,6 +457,7 @@ def teardown() -> None:
 
 
 def main() -> int:
+    """Install, deploy and tear down the test instance."""
     configure_console_logging()
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

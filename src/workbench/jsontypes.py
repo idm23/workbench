@@ -10,22 +10,66 @@ type JsonObject = dict[str, JsonValue]
 
 
 def json_object(value: JsonValue) -> JsonObject:
-    """`value` if it is a JSON object, otherwise an empty one."""
+    """`value` if it is a JSON object, otherwise an empty one.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value to read.
+
+    Returns
+    -------
+    JsonObject
+        The object.
+    """
     return value if isinstance(value, dict) else {}
 
 
 def json_list(value: JsonValue) -> list[JsonValue]:
-    """`value` if it is a JSON array, otherwise an empty one."""
+    """`value` if it is a JSON array, otherwise an empty one.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value to read.
+
+    Returns
+    -------
+    list[JsonValue]
+        The array.
+    """
     return value if isinstance(value, list) else []
 
 
 def json_str(value: JsonValue) -> str:
-    """`value` if it is a JSON string, otherwise the empty string."""
+    """`value` if it is a JSON string, otherwise the empty string.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value to read.
+
+    Returns
+    -------
+    str
+        The string.
+    """
     return value if isinstance(value, str) else ""
 
 
 def json_number(value: JsonValue) -> float | None:
-    """`value` as a number if it is one (a boolean is not), otherwise None."""
+    """`value` as a number if it is one (a boolean is not), otherwise None.
+
+    Parameters
+    ----------
+    value : JsonValue
+        The value to read.
+
+    Returns
+    -------
+    float | None
+        The number, or `None`.
+    """
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return value

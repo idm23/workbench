@@ -87,6 +87,7 @@ class ShareWindow:
         root.after(TICK_MS, self._tick)
 
     def close(self) -> None:
+        """Let go of the keyboard and mouse, end the session and close the window."""
         if self._captured:
             self._let_go()
         self._link.close()

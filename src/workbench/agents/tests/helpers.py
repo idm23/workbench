@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TypedDict, Unpack
 
 from workbench.agents.protocol import AgentEvent, AgentOutcome, AgentRequest, AgentStream
-from workbench.database.models import RunPhase
+from workbench.database.states import RunPhase
 from workbench.jsontypes import JsonValue
 
 

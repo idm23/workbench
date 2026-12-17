@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from workbench.database.models import RunEventKind, RunPhase
+from workbench.database.states import RunEventKind, RunPhase
 from workbench.jsontypes import JsonObject
 
 
@@ -213,7 +213,7 @@ class CredentialStatus:
     assertion worth making. A stray `ANTHROPIC_API_KEY` anywhere in the
     environment makes a backend report itself perfectly authenticated while
     moving every run onto metered billing — the exact silent failure
-    `config.billing_mode` exists to prevent. So a backend that finds one while
+    `config.agent.billing_mode` exists to prevent. So a backend that finds one while
     Workbench is billing a subscription reports `logged_in=False` and says so
     in `detail`.
     """
@@ -315,7 +315,7 @@ class Backend(Protocol):
         to handle. A probe that cannot be made at all answers
         `CREDENTIAL_UNKNOWN` rather than guessing.
 
-        Evaluated against `config.agent_environment()` rather than the raw
+        Evaluated against `config.agent.agent_environment()` rather than the raw
         environment, so it sees what the runner will see. Reading `os.environ`
         directly would report a credential the runner strips, which is worse
         than not checking: it would say "authenticated" about a variable that
@@ -336,7 +336,7 @@ class Backend(Protocol):
     def billing_notice(self) -> str:
         """What a run on this backend spends, as a clause for its first notice.
 
-        A backend's question rather than the machine's: `config.billing_mode`
+        A backend's question rather than the machine's: `config.agent.billing_mode`
         says which way a Claude run bills, and quoting it for every backend had
         a local run announcing a subscription it never touches. The runner
         writes it as "Backend <name>, <billing_notice>." so it reads as a

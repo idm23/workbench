@@ -61,16 +61,20 @@ class FakeBackend:
 
     @property
     def name(self) -> str:
+        """The name the test gave it."""
         return self._name
 
     @property
     def billing_notice(self) -> str:
+        """The notice the test gave it."""
         return self._billing_notice
 
     def credential_status(self) -> CredentialStatus:
+        """The status the test gave it."""
         return self.credential
 
     async def run(self, request: AgentRequest) -> AgentStream:
+        """Record the request, then give the scripted events and outcome."""
         self.requests.append(request)
         for event in self._events:
             yield event

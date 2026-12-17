@@ -17,7 +17,8 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Project, RunPhase, Task, TaskStatus
+from workbench.database.models import Project, Task
+from workbench.database.states import RunPhase, TaskStatus
 from workbench.git.worktrees import local_checkout, remove_worktree
 
 #: How a task is named when it is itself the origin something else branches
@@ -39,6 +40,7 @@ class TaskNotFound:
 
     @property
     def message(self) -> str:
+        """What to tell a person."""
         return f"No task with id {self.task_id}."
 
 
@@ -65,6 +67,24 @@ def create_task(
     Position is assigned within the sibling group rather than across the whole
     project, so a new sub-task lands under its siblings instead of jumping to
     the bottom of the tree.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project : Project
+        The project.
+    title : str
+        The task's title.
+    body : str | None, default None
+        The task's description.
+    parent_id : int | None, default None
+        The task it goes under, if any.
+
+    Returns
+    -------
+    Task | WrongProject
+        The task, or that its parent is in another project.
     """
     if parent_id is not None:
         parent = db.get(Task, parent_id)
@@ -89,6 +109,22 @@ def create_task(
 
 
 def set_status(db: Session, task: Task, status: TaskStatus) -> Task:
+    """Change a task's status.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+    status : TaskStatus
+        The new status.
+
+    Returns
+    -------
+    Task
+        The task.
+    """
     task.status = status
     db.commit()
     return task
@@ -100,6 +136,18 @@ def delete_task(db: Session, task: Task) -> str:
     Children, runs, and events go by database cascade. Worktrees do not — they
     are directories on disk that only these rows name, so they are removed
     before the rows that name them.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+
+    Returns
+    -------
+    str
+        The title.
     """
     project = task.project
     title = task.title
@@ -116,7 +164,18 @@ def delete_task(db: Session, task: Task) -> str:
 
 
 def descendants(task: Task) -> list[Task]:
-    """The task and everything beneath it, depth-first."""
+    """The task and everything beneath it, depth-first.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+
+    Returns
+    -------
+    list[Task]
+        The tasks.
+    """
     collected = [task]
     for child in task.children:
         collected.extend(descendants(child))
@@ -133,6 +192,18 @@ def archive_task(db: Session, task: Task) -> str:
     task stays done. The branch, runs, and events are all untouched; only the
     worktree's disposition is unaffected too, since the task might still be
     reopened.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+
+    Returns
+    -------
+    str
+        The title.
     """
     now = datetime.now(UTC)
     for member in descendants(task):
@@ -142,7 +213,20 @@ def archive_task(db: Session, task: Task) -> str:
 
 
 def unarchive_task(db: Session, task: Task) -> str:
-    """Undo `archive_task`, restoring the same subtree it archived."""
+    """Undo `archive_task`, restoring the same subtree it archived.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+
+    Returns
+    -------
+    str
+        The title.
+    """
     for member in descendants(task):
         member.archived_at = None
     db.commit()
@@ -158,6 +242,16 @@ def branch_choices_for(task: Task) -> list[Task]:
     directly related to `task` — only in the same tree. Archived tasks are
     excluded: archiving means "put this away", and offering its branch as
     somewhere new work should build from undoes exactly that.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+
+    Returns
+    -------
+    list[Task]
+        The tasks.
     """
     root = task
     while root.parent is not None:
@@ -170,12 +264,34 @@ def branch_choices_for(task: Task) -> list[Task]:
 
 
 def task_origin_value(task: Task) -> str:
-    """The form/API value that selects `task`'s own branch as an origin."""
+    """The form/API value that selects `task`'s own branch as an origin.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+
+    Returns
+    -------
+    str
+        The value.
+    """
     return f"{_TASK_ORIGIN_PREFIX}{task.id}"
 
 
 def task_id_from_origin_value(value: str) -> int | None:
-    """The task id named by `task_origin_value`, or None if `value` is not one."""
+    """The task id named by `task_origin_value`, or None if `value` is not one.
+
+    Parameters
+    ----------
+    value : str
+        The value.
+
+    Returns
+    -------
+    int | None
+        The id, or `None`.
+    """
     suffix = value.removeprefix(_TASK_ORIGIN_PREFIX)
     if suffix == value or not suffix.isdigit():
         return None
@@ -203,6 +319,24 @@ def create_subtask(
     genuinely is a continuation, just no longer the default. `ready_to_execute`
     sets `entry_phase` so a fully-specified piece can skip its own planning
     pass.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+    title : str
+        The subtask's title.
+    body : str | None, default None
+        The task's description.
+    ready_to_execute : bool, default False
+        Whether it can skip planning.
+
+    Returns
+    -------
+    Task | WrongProject
+        The subtask, or that its parent is in another project.
     """
     created = create_task(db, task.project, title=title, body=body, parent_id=task.id)
     if isinstance(created, WrongProject):

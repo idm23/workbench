@@ -6,22 +6,25 @@ may tell a detached agent to stop and ask a person who is not there.
 """
 
 from workbench.agents.prompts import execute_prompt, plan_prompt, prompt_for
-from workbench.database.models import RunPhase
+from workbench.database.states import RunPhase
 
 
 def test_the_plan_phase_forbids_changes() -> None:
+    """The plan phase forbids changes."""
     prompt = plan_prompt("Add a healthz endpoint")
 
     assert "Do not make any changes yet" in prompt.replace("\n", " ")
 
 
 def test_the_task_body_is_included_when_there_is_one() -> None:
+    """The task body is included when there is one."""
     prompt = plan_prompt("Add a healthz endpoint", "It should report the git revision.")
 
     assert "It should report the git revision." in prompt
 
 
 def test_a_missing_body_leaves_no_empty_section() -> None:
+    """A missing body leaves no empty section."""
     prompt = plan_prompt("Add a healthz endpoint", None)
 
     assert "\n\n\n" not in prompt
@@ -59,6 +62,7 @@ def test_the_plan_phase_explains_when_to_decompose() -> None:
 
 
 def test_the_execute_phase_commits_but_does_not_push() -> None:
+    """The execute phase commits but does not push."""
     prompt = execute_prompt("Add a healthz endpoint")
 
     assert "Commit your work" in prompt
@@ -66,6 +70,7 @@ def test_the_execute_phase_commits_but_does_not_push() -> None:
 
 
 def test_the_execute_phase_asks_for_a_summary_naming_the_task() -> None:
+    """The execute phase asks for a summary naming the task."""
     assert "Add a healthz endpoint" in execute_prompt("Add a healthz endpoint")
 
 
@@ -96,11 +101,13 @@ def test_a_cold_started_execute_task_gets_its_body() -> None:
 
 
 def test_an_execute_task_with_no_body_leaves_no_empty_section() -> None:
+    """An execute task with no body leaves no empty section."""
     prompt = execute_prompt("Add a healthz endpoint", None)
 
     assert "\n\n\n" not in prompt
 
 
 def test_prompt_for_dispatches_on_the_phase() -> None:
+    """`prompt_for` gives each phase its own prompt."""
     assert prompt_for(RunPhase.PLAN, "T", "B") == plan_prompt("T", "B")
     assert prompt_for(RunPhase.EXECUTE, "T", "B") == execute_prompt("T", "B")

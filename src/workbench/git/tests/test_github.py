@@ -55,6 +55,7 @@ from workbench.jsontypes import JsonValue
     ],
 )
 def test_accepted_forms_all_resolve_to_the_same_repo(raw: str) -> None:
+    """Every accepted way of writing a repository gives the same one."""
     assert parse_repo_reference(raw) == RepoRef(owner="idm23", repo="workbench")
 
 
@@ -81,10 +82,12 @@ def test_canonical_url_is_rebuilt_rather_than_echoed() -> None:
     ],
 )
 def test_rejected_forms(raw: str) -> None:
+    """Anything that does not name a repository is refused."""
     assert isinstance(parse_repo_reference(raw), InvalidReference)
 
 
 def test_rejection_explains_what_was_expected() -> None:
+    """A refusal says what would have been accepted."""
     result = parse_repo_reference("nonsense")
 
     assert isinstance(result, InvalidReference)
@@ -100,6 +103,7 @@ def test_empty_input_gets_its_own_message() -> None:
 
 
 def test_names_with_dots_and_hyphens_survive() -> None:
+    """Dots and hyphens in a repository's name are kept."""
     assert parse_repo_reference("https://github.com/some-org/my.cool_repo-2") == RepoRef(
         owner="some-org", repo="my.cool_repo-2"
     )
@@ -176,6 +180,7 @@ def _open(**overrides: object) -> PullRequestOpened | PullRequestFailed:
 
 
 def test_a_created_pull_request_reports_where_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A created pull request reports where it is."""
     seen = _answers(monkeypatch, post=_Response(201, {"html_url": "https://gh/pr/7"}))
 
     result = _open()
@@ -282,6 +287,7 @@ def test_a_422_with_nothing_open_is_a_failure_not_a_silent_success(
 def test_a_refused_token_names_the_scope_rather_than_the_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A refused token names the scope rather than the status."""
     _answers(monkeypatch, post=_Response(403))
 
     result = _open()
@@ -291,6 +297,8 @@ def test_a_refused_token_names_the_scope_rather_than_the_status(
 
 
 def test_an_unreachable_github_is_reported_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unreachable GitHub is reported rather than raised."""
+
     def explode(*_args: object, **_kwargs: object) -> Never:
         raise github.httpx.ConnectError("no route to host")
 
@@ -320,6 +328,7 @@ def test_a_created_pull_request_without_a_url_is_not_reported_as_opened(
 
 
 def test_a_lookup_with_a_token_asks_as_that_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lookup with a token asks as that token."""
     seen = _answers(monkeypatch, get=_Response(200, {"default_branch": "main"}))
 
     result = github.fetch_repo_metadata(REF, "github_pat_abc")
@@ -329,6 +338,7 @@ def test_a_lookup_with_a_token_asks_as_that_token(monkeypatch: pytest.MonkeyPatc
 
 
 def test_a_lookup_without_a_token_stays_anonymous(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lookup without a token stays anonymous."""
     seen = _answers(monkeypatch, get=_Response(200, {}))
 
     github.fetch_repo_metadata(REF)
@@ -339,6 +349,7 @@ def test_a_lookup_without_a_token_stays_anonymous(monkeypatch: pytest.MonkeyPatc
 def test_an_anonymous_404_names_the_token_a_private_repository_needs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A 404 without a token names the setting a private repository needs."""
     _answers(monkeypatch, get=_Response(404))
 
     result = github.fetch_repo_metadata(REF)
