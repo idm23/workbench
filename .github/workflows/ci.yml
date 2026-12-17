@@ -51,6 +51,16 @@ jobs:
             exit 1
           fi
 
+      # A longer file is split by topic into a package. Generated code, prose, data and lock files are exempt.
+      - name: No file over 600 lines
+        run: |
+          long=$(git ls-files -z -- '*.py' '*.pyi' '*.pyx' '*.pxd' '*.js' '*.ts' '*.css' '*.html' '*.sh' ':!alembic/versions' | xargs -0 -r awk 'FNR == 601 { print FILENAME }')
+          if [ -n "$long" ]; then
+            echo "over 600 lines, split by topic:"
+            echo "$long"
+            exit 1
+          fi
+
       - name: Types
         run: uv run pyright
 

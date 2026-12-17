@@ -103,7 +103,12 @@ select = [
     "RUF",     # ruff's own checks
     "ANN",     # every function annotated, never with Any
     "PLW0603", # no global statement (nonlocal is checked in CI: ruff has no rule for it)
+    "D102", "D103", # every public method and function has a docstring
+    "D405", "D406", "D407", "D409", "D410", "D411", "D412", "D414", "D419", # numpy sections, well formed
 ]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
 
 [tool.ruff.lint.isort]
 # Without this, the `alembic/` directory in the repo root makes ruff classify
