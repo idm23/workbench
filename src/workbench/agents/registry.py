@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from workbench.agents.protocol import Backend
-from workbench.config import default_agent_backend
+from workbench.config.runs import default_agent_backend
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ class UnknownBackend:
 
     @property
     def message(self) -> str:
+        """What to tell a person, with the names that would have worked."""
         known = ", ".join(self.available) or "none"
         return f"No agent backend named {self.name!r}. Available: {known}."
 
@@ -77,11 +78,23 @@ _REVIEWERS = frozenset({"claude"})
 
 
 def available_backends() -> tuple[str, ...]:
+    """Every backend's name, sorted."""
     return tuple(sorted(_FACTORIES))
 
 
 def can_review(name: str) -> bool:
-    """Whether this backend can be asked to recheck finished work."""
+    """Whether this backend can be asked to recheck finished work.
+
+    Parameters
+    ----------
+    name : str
+        The backend's name.
+
+    Returns
+    -------
+    bool
+        Whether it can.
+    """
     return name in _REVIEWERS and name in _FACTORIES
 
 
@@ -92,6 +105,16 @@ def get_backend(name: str | None = None) -> Backend | UnknownBackend:
     project with no `agent_backend` override wants. Resolving that here rather
     than at each call site keeps the precedence — project, then machine — in
     one place.
+
+    Parameters
+    ----------
+    name : str | None, default None
+        The backend's name, or `None` for this machine's default.
+
+    Returns
+    -------
+    Backend | UnknownBackend
+        The backend, or the name nobody knows.
     """
     resolved = (name or default_agent_backend()).strip()
     factory = _FACTORIES.get(resolved)

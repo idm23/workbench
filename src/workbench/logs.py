@@ -29,7 +29,20 @@ _NOISY_LOGGERS = ("httpx", "httpcore", "alembic.runtime.plugins")
 
 
 def paint(code: str, text: str) -> str:
-    """Wrap text in an ANSI colour, unless output is piped or NO_COLOR is set."""
+    """Wrap text in an ANSI colour, unless output is piped or NO_COLOR is set.
+
+    Parameters
+    ----------
+    code : str
+        The colour's code.
+    text : str
+        The text.
+
+    Returns
+    -------
+    str
+        The text, coloured if it is going to a terminal.
+    """
     return f"\033[{code}m{text}\033[0m" if _COLOR else text
 
 
@@ -41,6 +54,11 @@ def configure_console_logging(level: int = logging.INFO) -> None:
     `docker exec`, which multiplexes them independently — arrive interleaved out
     of order, so a warning can surface after the line that follows it. The exit
     code remains the machine-readable signal.
+
+    Parameters
+    ----------
+    level : int, default logging.INFO
+        The least serious level to show.
     """
     root = logging.getLogger()
     root.handlers.clear()

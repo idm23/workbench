@@ -15,22 +15,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from workbench.app import app
+from workbench.database.base import Base
 from workbench.database.db import get_db, make_engine
-from workbench.database.models import (
-    Base,
-    Project,
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunPhase,
-    RunStatus,
-    Task,
-    User,
-)
+from workbench.database.models import Project, Run, RunEvent, Task, User
+from workbench.database.states import RunEventKind, RunPhase, RunStatus
 
 
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on the database the app is reading."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -61,6 +54,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session
 
 @pytest.fixture
 def client(session: Session) -> TestClient:
+    """The app, over the temporary database."""
     return TestClient(app)
 
 
@@ -109,6 +103,7 @@ def a_run(
     status: RunStatus = RunStatus.RUNNING,
     phase: RunPhase = RunPhase.EXECUTE,
 ) -> Run:
+    """A run on the task with this title."""
     task = db.query(Task).filter_by(title=title).one()
     run = Run(task_id=task.id, phase=phase, backend="claude", status=status)
     db.add(run)
@@ -122,6 +117,7 @@ def _squashed(page: str) -> str:
 
 
 def project_page(client: TestClient, session: Session) -> str:
+    """The one project's page."""
     project = session.query(Project).one()
     response = client.get(f"/projects/{project.id}")
     assert response.status_code == 200
@@ -142,6 +138,7 @@ def test_the_panel_is_there_before_any_run_has_reported(
 
 
 def test_a_reading_is_shown_as_a_percentage(client: TestClient, session: Session) -> None:
+    """A reading is shown as a percentage."""
     a_rate_limit_event(session, utilization=0.42)
 
     page = project_page(client, session)
@@ -151,12 +148,14 @@ def test_a_reading_is_shown_as_a_percentage(client: TestClient, session: Session
 
 
 def test_the_reset_time_is_shown(client: TestClient, session: Session) -> None:
+    """The reset time is shown."""
     a_rate_limit_event(session, hours=2)
 
     assert "resets in" in project_page(client, session)
 
 
 def test_a_window_near_its_limit_is_marked(client: TestClient, session: Session) -> None:
+    """A window near its limit is marked."""
     a_rate_limit_event(session, utilization=0.9)
 
     assert 'class="limit warning"' in project_page(client, session)
@@ -172,6 +171,7 @@ def test_a_rejected_window_is_marked_more_strongly(client: TestClient, session: 
 def test_only_the_newest_reading_for_a_window_is_shown(
     client: TestClient, session: Session
 ) -> None:
+    """Only the newest reading for a window is shown."""
     a_rate_limit_event(session, utilization=0.2)
     a_rate_limit_event(session, utilization=0.8)
 
@@ -182,6 +182,7 @@ def test_only_the_newest_reading_for_a_window_is_shown(
 
 
 def test_separate_windows_are_shown_separately(client: TestClient, session: Session) -> None:
+    """Separate windows are shown separately."""
     a_rate_limit_event(session, window="five_hour", utilization=0.3)
     a_rate_limit_event(session, window="seven_day", utilization=0.6)
 
@@ -202,6 +203,7 @@ def test_the_panel_appears_on_the_other_pages_too(client: TestClient, session: S
 def test_an_ordinary_notice_is_not_mistaken_for_a_reading(
     client: TestClient, session: Session
 ) -> None:
+    """An ordinary notice is not mistaken for a reading."""
     task = session.query(Task).first()
     assert task is not None
     run = Run(task_id=task.id, phase=RunPhase.PLAN, backend="claude", status=RunStatus.SUCCEEDED)
@@ -219,6 +221,7 @@ def test_an_ordinary_notice_is_not_mistaken_for_a_reading(
 
 
 def test_a_task_with_no_run_carries_no_marker(client: TestClient, session: Session) -> None:
+    """A task with no run has no marker."""
     page = project_page(client, session)
 
     assert 'class="pip"' not in page
@@ -226,6 +229,7 @@ def test_a_task_with_no_run_carries_no_marker(client: TestClient, session: Sessi
 
 
 def test_a_running_execute_run_marks_its_task(client: TestClient, session: Session) -> None:
+    """A running execute run marks its task."""
     a_run(session, status=RunStatus.RUNNING, phase=RunPhase.EXECUTE)
 
     page = project_page(client, session)
@@ -242,6 +246,7 @@ def test_a_running_plan_run_says_planning_instead(client: TestClient, session: S
 
 
 def test_a_queued_run_is_marked_but_not_as_live(client: TestClient, session: Session) -> None:
+    """A queued run is marked but not as live."""
     a_run(session, status=RunStatus.QUEUED)
 
     page = project_page(client, session)
@@ -258,6 +263,7 @@ def test_a_plan_waiting_on_a_person_is_marked(client: TestClient, session: Sessi
 
 
 def test_a_finished_run_leaves_no_marker(client: TestClient, session: Session) -> None:
+    """A finished run leaves no marker."""
     a_run(session, status=RunStatus.SUCCEEDED)
 
     assert 'class="pip"' not in project_page(client, session)
@@ -286,6 +292,7 @@ def test_retrying_a_failed_run_uses_its_own_phase(client: TestClient, session: S
 
 
 def test_only_the_task_being_worked_is_marked(client: TestClient, session: Session) -> None:
+    """Only the task being worked is marked."""
     a_run(session, title="Write the runner", status=RunStatus.RUNNING)
 
     page = project_page(client, session)
@@ -294,6 +301,7 @@ def test_only_the_task_being_worked_is_marked(client: TestClient, session: Sessi
 
 
 def test_the_newest_run_decides_what_is_shown(client: TestClient, session: Session) -> None:
+    """The newest run decides what is shown."""
     a_run(session, status=RunStatus.AWAITING_REVIEW, phase=RunPhase.PLAN)
     a_run(session, status=RunStatus.RUNNING, phase=RunPhase.EXECUTE)
 
@@ -377,6 +385,7 @@ def test_a_finished_run_can_be_discussed_from_the_tree(
 
 
 def test_a_plan_can_be_split_from_the_tree(client: TestClient, session: Session) -> None:
+    """A plan can be split from the tree."""
     run = a_finished_run(session, plan="## Plan\n\nDo the thing.")
 
     page = _squashed(project_page(client, session))
@@ -396,6 +405,7 @@ def test_a_run_with_no_plan_offers_no_split(client: TestClient, session: Session
 def test_check_ci_appears_once_there_is_a_pull_request(
     client: TestClient, session: Session
 ) -> None:
+    """Check CI appears once there is a pull request."""
     a_finished_run(session, pr_url="https://github.com/idm23/workbench/pull/1")
 
     page = _squashed(project_page(client, session))
@@ -405,6 +415,7 @@ def test_check_ci_appears_once_there_is_a_pull_request(
 
 
 def test_no_pull_request_means_no_check_ci(client: TestClient, session: Session) -> None:
+    """Without a pull request, Check CI is not offered."""
     a_finished_run(session)
 
     assert ">Check CI<" not in _squashed(project_page(client, session))
@@ -485,7 +496,7 @@ def test_a_question_does_not_offer_approve(client: TestClient, session: Session)
 
 def test_finished_tasks_are_marked_and_counted(client: TestClient, session: Session) -> None:
     """Hidden by CSS until asked for, so the page carries them and says how many."""
-    from workbench.database.models import TaskStatus
+    from workbench.database.states import TaskStatus
 
     session.query(Task).filter_by(title="Something else").one().status = TaskStatus.DONE
     session.commit()
@@ -497,4 +508,5 @@ def test_finished_tasks_are_marked_and_counted(client: TestClient, session: Sess
 
 
 def test_nothing_finished_offers_no_toggle(client: TestClient, session: Session) -> None:
+    """With nothing finished, there is no toggle to show it."""
     assert "data-toggle-finished>" not in project_page(client, session)

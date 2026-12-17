@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Run, RunEvent, RunPhase, RunStatus, Task
+from workbench.database.models import Run, RunEvent, Task
+from workbench.database.states import RunPhase, RunStatus
 from workbench.jsontypes import JsonObject, json_list, json_object
 
 #: Statuses worth marking. The two active ones because work is happening,
@@ -61,6 +62,7 @@ class TaskActivity:
 
     @property
     def proposed_subtask_count(self) -> int:
+        """How many subtasks the plan proposes."""
         return len(json_list(json_object(self.proposed_subtasks).get("subtasks")))
 
     @property
@@ -131,6 +133,18 @@ def activity_by_task(db: Session, project_id: int) -> dict[int, TaskActivity]:
     tree offering to approve it after two later runs had carried it out,
     opened a pull request, and marked the task done, so every press started
     another agent against finished work and nothing on the page ever moved.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    dict[int, TaskActivity]
+        The runs, by task id.
     """
     rows = db.execute(
         select(
@@ -198,6 +212,18 @@ def discussable_by_task(db: Session, project_id: int) -> dict[int, Discussable]:
     finished work. Here the interesting run is precisely the finished one, and
     a run started since does not make the last conversation unreachable — it is
     still the thing a person wants to talk to while the new one is thinking.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    dict[int, Discussable]
+        The runs, by task id.
     """
     rows = db.execute(
         select(Run.id, Run.task_id, Run.status, Run.plan)
@@ -224,6 +250,18 @@ def pr_url_by_task(db: Session, project_id: int) -> dict[int, str]:
     more than one opened a pull request the newest wins, exactly like
     `activity_by_task` above; one query for the whole tree for the same
     reason.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    dict[int, str]
+        The pull requests' addresses, by task id.
     """
     rows = db.execute(
         select(Run.task_id, Run.pr_url)
@@ -261,6 +299,18 @@ def project_activity_fingerprint(db: Session, project_id: int) -> str:
       rate-limit notice are all already written as a `run_events` row, so the
       newest event id already tracks all of it without reasoning about
       `Run`'s own columns — which has no `updated_at` to read instead.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    str
+        The marker.
     """
     task_count, task_max_updated = db.execute(
         select(func.count(Task.id), func.max(Task.updated_at)).where(Task.project_id == project_id)

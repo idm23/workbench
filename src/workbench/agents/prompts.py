@@ -7,7 +7,7 @@ being asked to, which only works if the asking is written down somewhere
 backend-independent. That is here.
 """
 
-from workbench.database.models import RunPhase
+from workbench.database.states import RunPhase
 
 
 def plan_prompt(title: str, body: str | None = None) -> str:
@@ -23,6 +23,18 @@ def plan_prompt(title: str, body: str | None = None) -> str:
 
     The instruction not to stop and ask is load-bearing rather than stylistic:
     this runs detached, on a server, with nobody attached to the process.
+
+    Parameters
+    ----------
+    title : str
+        The task's title.
+    body : str | None, default None
+        The task's description.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     parts = [
         "You are working in a git worktree of this project, on a branch created "
@@ -72,6 +84,20 @@ def execute_prompt(title: str, body: str | None = None, context: str | None = No
     itself, so that a run which fails midway leaves its work on a branch rather
     than a half-formed pull request, and so that manual and agent work produce
     the identical artifact.
+
+    Parameters
+    ----------
+    title : str
+        The task's title.
+    body : str | None, default None
+        The task's description.
+    context : str | None, default None
+        What else the agent needs, such as the approved plan or what a review asked for.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     parts = [f"Carry out this task now: {title!r}."]
     if body:
@@ -79,7 +105,7 @@ def execute_prompt(title: str, body: str | None = None, context: str | None = No
     if context:
         # What this run cannot get from a resumed session: the plan another
         # agent wrote and a person approved, or what a review asked for. See
-        # `runs.runner.prepare`.
+        # `runs.preparing.prepare`.
         parts += ["", context]
     parts += [
         "",
@@ -124,6 +150,16 @@ def continuation_prompt(title: str) -> str:
     the work is over and this is a conversation, not a second attempt. Left
     out, a resumed agent reads a new prompt as a new instruction and starts
     working again, which is the opposite of what the button offered.
+
+    Parameters
+    ----------
+    title : str
+        The task's title.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     return (
         f"That run is finished and this is a follow-up conversation about it, "
@@ -148,6 +184,18 @@ def seeded_continuation_prompt(title: str, message: str) -> str:
     mind. Here someone did, and the whole point of seeding it was for the
     agent to see it as the first line of this conversation rather than a
     second message it has to wait for.
+
+    Parameters
+    ----------
+    title : str
+        The task's title.
+    message : str
+        What the person typed.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     return (
         f"That run is finished and this is a follow-up conversation about it, "
@@ -212,6 +260,22 @@ def review_prompt(title: str, body: str | None, diff: str, summary: str | None =
     named as the important one, left out; an existing test's assertion deleted
     by an edit that added new tests; tests reported as passing that had never
     run.
+
+    Parameters
+    ----------
+    title : str
+        The task's title.
+    body : str | None
+        The task's description.
+    diff : str
+        The change to judge.
+    summary : str | None, default None
+        What the agent that made it said it did.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     if len(diff) > MAX_REVIEW_DIFF_CHARS:
         cut = len(diff) - MAX_REVIEW_DIFF_CHARS
@@ -258,7 +322,22 @@ def review_prompt(title: str, body: str | None, diff: str, summary: str | None =
 
 def prompt_for(phase: RunPhase, title: str, body: str | None = None) -> str:
     """The prompt for a task phase, so callers switch on the enum in one
-    place. `CONVERSATION` is not a task phase — see `conversation_prompt`."""
+    place. `CONVERSATION` is not a task phase — see `conversation_prompt`.
+
+    Parameters
+    ----------
+    phase : RunPhase
+        What the run is for.
+    title : str
+        The task's title.
+    body : str | None, default None
+        The task's description.
+
+    Returns
+    -------
+    str
+        The prompt.
+    """
     if phase is RunPhase.PLAN:
         return plan_prompt(title, body)
     return execute_prompt(title, body)
@@ -278,6 +357,18 @@ def conversation_prompt(owner: str, repo: str) -> str:
     something real (a concurrency slot, maybe a pull request) needs the
     bound said twice, once where the model reads what it is doing and once
     in the tool it reaches for.
+
+    Parameters
+    ----------
+    owner : str
+        The GitHub owner.
+    repo : str
+        The GitHub repository's name.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     return (
         f"You are Workbench's assistant for the project {owner}/{repo}, "
@@ -304,5 +395,19 @@ def seeded_conversation_prompt(owner: str, repo: str, message: str) -> str:
     something, so there is always a first message. Handing it over as the
     opening skips the "say you're here" round trip, which bills a reply
     nobody asked for.
+
+    Parameters
+    ----------
+    owner : str
+        The GitHub owner.
+    repo : str
+        The GitHub repository's name.
+    message : str
+        What the person typed.
+
+    Returns
+    -------
+    str
+        The prompt.
     """
     return f"{conversation_prompt(owner, repo)}\n\nThey wrote:\n\n{message}"

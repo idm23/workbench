@@ -10,7 +10,8 @@ rather than how it is rendered.
 import pytest
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Project, Run, RunPhase, RunStatus, Task, User
+from workbench.database.models import Project, Run, Task, User
+from workbench.database.states import RunPhase, RunStatus
 from workbench.runs.activity import activity_by_task, discussable_by_task
 from workbench.runs.store import create_run, finish_run
 
@@ -32,6 +33,7 @@ def plan(
 
 
 def test_the_only_run_is_the_one_described(db: Session, task: Task) -> None:
+    """The only run is the one described."""
     run = plan(db, task, RunStatus.AWAITING_REVIEW)
 
     activity = activity_by_task(db, task.project_id)
@@ -41,6 +43,7 @@ def test_the_only_run_is_the_one_described(db: Session, task: Task) -> None:
 
 
 def test_the_newest_run_wins_among_several_marked_ones(db: Session, task: Task) -> None:
+    """The newest run wins among several marked ones."""
     plan(db, task, RunStatus.FAILED)
     newer = plan(db, task, RunStatus.AWAITING_REVIEW)
 
@@ -62,6 +65,7 @@ def test_a_succeeded_run_supersedes_an_earlier_awaiting_review(db: Session, task
 
 
 def test_a_task_whose_only_run_succeeded_is_not_marked(db: Session, task: Task) -> None:
+    """A task whose only run succeeded is not marked."""
     finish_run(db, create_run(db, task, RunPhase.EXECUTE, backend="fake"), RunStatus.SUCCEEDED)
 
     assert activity_by_task(db, task.project_id) == {}
@@ -143,6 +147,7 @@ def test_a_plan_awaiting_review_is_discussable(db: Session, task: Task) -> None:
 
 
 def test_a_run_with_no_plan_offers_nothing_to_split(db: Session, task: Task) -> None:
+    """A run with no plan offers nothing to split."""
     plan(db, task, RunStatus.SUCCEEDED, resume_token="session-abc")
 
     assert not discussable_by_task(db, task.project_id)[task.id].has_plan
@@ -164,6 +169,7 @@ def test_a_run_still_going_is_not_discussable(db: Session, task: Task) -> None:
 
 
 def test_the_newest_finished_run_wins(db: Session, task: Task) -> None:
+    """The newest finished run wins."""
     plan(db, task, RunStatus.AWAITING_REVIEW, resume_token="older")
     newer = plan(db, task, RunStatus.SUCCEEDED, resume_token="newer")
 
@@ -182,6 +188,7 @@ def test_a_run_started_since_does_not_hide_the_last_conversation(db: Session, ta
 
 
 def test_another_projects_runs_are_not_discussable_here(db: Session, task: Task) -> None:
+    """Another project's runs are not offered for discussion here."""
     other = Project(user=User(name="someone"), owner="them", repo="theirs", github_url="u")
     theirs = Task(project=other, title="Theirs")
     db.add_all([other, theirs])

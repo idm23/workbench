@@ -3,7 +3,7 @@
 A second install shares this machine — production and staging are two
 checkouts, two service accounts, two sets of systemd units — so "what's
 running" has to mean *this instance's* units specifically, not everything
-`systemctl` knows about. `config.service_name()`/`deploy_unit_name()` are
+`systemctl` knows about. `config.service.service_name()`/`deploy_unit_name()` are
 already instance-scoped for exactly that reason (see their own docstrings),
 so this reads through them rather than pattern-matching unit names itself.
 
@@ -23,10 +23,12 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from workbench.config import deploy_unit_name, service_name, systemd_available
-from workbench.database.models import Run, RunEvent, RunEventKind
+from workbench.config.runs import systemd_available
+from workbench.config.service import deploy_unit_name, service_name
+from workbench.database.models import Run, RunEvent
+from workbench.database.states import RunEventKind
+from workbench.runs.active import active_runs
 from workbench.runs.executors import SYSTEMD_EXECUTOR
-from workbench.runs.lifecycle import active_runs
 
 #: Long enough for systemd to answer over D-Bus, short enough that a page
 #: load never hangs on a wedged manager.
@@ -62,6 +64,7 @@ class ServiceUnit:
 
     @property
     def status_class(self) -> str:
+        """The style its state is shown in."""
         if self.active:
             return "active"
         if self.state.startswith("failed"):
@@ -107,6 +110,16 @@ def running_services(db: Session) -> list[ServiceUnit]:
     machine with no systemd rather than shown as unknown: a laptop checkout
     was never going to have them, and saying so once via `systemd_available`
     in the template beats repeating "unknown" on every row.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+
+    Returns
+    -------
+    list[ServiceUnit]
+        The units and runs.
     """
     runs = active_runs(db)
     services: list[ServiceUnit] = []
@@ -160,6 +173,7 @@ class ActiveShell:
 
     @property
     def label(self) -> str:
+        """What to call the run the command belongs to."""
         return _label_for(self.run)
 
 
@@ -169,6 +183,16 @@ def active_shells(db: Session) -> list[ActiveShell]:
     A snapshot, deliberately not a log: an ordinary command finishes in
     seconds, so this recomputes from `run_events` on every page load rather
     than persisting anything of its own.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+
+    Returns
+    -------
+    list[ActiveShell]
+        The commands.
     """
     shells: list[ActiveShell] = []
     for run in active_runs(db):

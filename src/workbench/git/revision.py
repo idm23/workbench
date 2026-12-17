@@ -11,7 +11,7 @@ restarts — cache it themselves.
 
 import subprocess
 
-from workbench.config import repo_root
+from workbench.config.paths import repo_root
 
 #: Reading a revision is a local operation against a file on disk. If it has
 #: not answered by now, something is wrong that waiting will not fix.
@@ -28,6 +28,16 @@ def head_revision(short: bool = True) -> str:
 
     Never raises. Every caller is either answering a health check or writing a
     log line, and neither should fail because a subprocess did.
+
+    Parameters
+    ----------
+    short : bool, default True
+        Whether to shorten it.
+
+    Returns
+    -------
+    str
+        The commit, or `unknown`.
     """
     argv = ["git", "rev-parse"]
     if short:

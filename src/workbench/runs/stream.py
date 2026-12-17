@@ -22,7 +22,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from workbench.database.db import session_scope
-from workbench.database.models import Run, RunEvent, RunStatus
+from workbench.database.models import Run, RunEvent
+from workbench.database.states import RunStatus
 from workbench.jsontypes import JsonObject
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,18 @@ class Frame:
 
 
 def comment(text: str) -> str:
-    """A frame that carries nothing, to keep an idle connection open."""
+    """A frame that carries nothing, to keep an idle connection open.
+
+    Parameters
+    ----------
+    text : str
+        What to put in it.
+
+    Returns
+    -------
+    str
+        The frame, as sent.
+    """
     return f": {text}\n\n"
 
 
@@ -84,6 +96,22 @@ def fetch_events(db: Session, run_id: int, after_seq: int, limit: int = BATCH) -
     This is both the replay and the tail: the only difference between "catch me
     up on the last hour" and "what happened in the last second" is the number
     passed in.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+    after_seq : int
+        The last event already seen.
+    limit : int, default BATCH
+        How many to return at most.
+
+    Returns
+    -------
+    list[Frame]
+        The events, in order.
     """
     rows = db.execute(
         select(RunEvent.seq, RunEvent.kind, RunEvent.payload)
@@ -95,6 +123,20 @@ def fetch_events(db: Session, run_id: int, after_seq: int, limit: int = BATCH) -
 
 
 def run_status(db: Session, run_id: int) -> RunStatus | None:
+    """A run's status as the database has it now.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+
+    Returns
+    -------
+    RunStatus | None
+        The status, or `None` if there is no such run.
+    """
     return db.scalar(select(Run.status).where(Run.id == run_id))
 
 
@@ -114,6 +156,16 @@ def parse_last_event_id(raw: str | None) -> int:
     Anything unparseable means "from the beginning" rather than an error: the
     header is set by the browser but reachable by anyone, and the worst case of
     starting over is a page that repeats itself.
+
+    Parameters
+    ----------
+    raw : str | None
+        The header the browser sent.
+
+    Returns
+    -------
+    int
+        The last event it saw, or 0.
     """
     if not raw:
         return 0
@@ -131,6 +183,18 @@ async def stream(run_id: int, after_seq: int = 0) -> AsyncIterator[str]:
     app's one `async def` route and blocking it would stall every other
     request. That was decided when the schema landed; this is the endpoint it
     was decided for.
+
+    Parameters
+    ----------
+    run_id : int
+        The run.
+    after_seq : int, default 0
+        The last event already seen.
+
+    Yields
+    ------
+    str
+        Each frame, as sent.
     """
     # Tells the browser how long to wait before reconnecting. Without it the
     # default is three seconds, which is a long time to stare at a stalled run.

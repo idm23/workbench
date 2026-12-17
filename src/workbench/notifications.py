@@ -27,12 +27,9 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from workbench.config import (
-    notifications_configured,
-    vapid_private_key,
-    vapid_subject,
-)
-from workbench.database.models import DeviceSubscription, Run, RunStatus, User
+from workbench.config.secrets import notifications_configured, vapid_private_key, vapid_subject
+from workbench.database.models import DeviceSubscription, Run, User
+from workbench.database.states import RunStatus
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +83,30 @@ def subscribe(
     Keyed on the endpoint, because that is what a browser hands back: pressing
     the button twice on one device is the same device, and a second row would
     mean two notifications for one event.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    user : User
+        Whose device it is.
+    endpoint : str
+        Where the browser's push service is.
+    p256dh : str
+        The browser's public key.
+    auth : str
+        The browser's shared secret.
+    label : str
+        What to call the device.
+    site_url : str | None, default None
+        Where this deployment is reached.
+    event_kinds : Sequence[str] | None, default None
+        What to tell it about.
+
+    Returns
+    -------
+    DeviceSubscription
+        The device.
     """
     existing = db.execute(
         select(DeviceSubscription).where(DeviceSubscription.endpoint == endpoint)
@@ -109,6 +130,20 @@ def subscribe(
 
 
 def devices_for(db: Session, user_id: int) -> list[DeviceSubscription]:
+    """A user's devices, oldest first.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    user_id : int
+        The user.
+
+    Returns
+    -------
+    list[DeviceSubscription]
+        The devices.
+    """
     return list(
         db.execute(
             select(DeviceSubscription)
@@ -121,12 +156,37 @@ def devices_for(db: Session, user_id: int) -> list[DeviceSubscription]:
 
 
 def set_enabled(db: Session, device: DeviceSubscription, enabled: bool) -> DeviceSubscription:
+    """Turn a device's notifications on or off.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    device : DeviceSubscription
+        The device.
+    enabled : bool
+        Whether to send to it.
+
+    Returns
+    -------
+    DeviceSubscription
+        The device.
+    """
     device.enabled = enabled
     db.commit()
     return device
 
 
 def forget(db: Session, device: DeviceSubscription) -> None:
+    """Delete a device's subscription.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    device : DeviceSubscription
+        The device.
+    """
     db.delete(device)
     db.commit()
 
@@ -145,6 +205,26 @@ def notify(
 
     The generic entry point, and the extensibility the task asks for: a new
     trigger is a call to this, not a new anything.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    user_id : int
+        Whose devices.
+    kind : str
+        What happened.
+    title : str
+        The notification's title.
+    body : str
+        The notification's text.
+    url : str | None, default None
+        The page it opens.
+
+    Returns
+    -------
+    int
+        How many devices it was sent to.
     """
     if not notifications_configured():
         # Not a warning. An install that never generated keys is one that never
@@ -189,6 +269,16 @@ def vapid_claims(site_url: str | None = None) -> VapidClaims:
 
     Its own function so all of this is testable without sending anything —
     which is how both of these should have been found.
+
+    Parameters
+    ----------
+    site_url : str | None, default None
+        Where this deployment is reached.
+
+    Returns
+    -------
+    VapidClaims
+        The claims.
     """
     return VapidClaims(
         sub=vapid_subject(site_url), exp=int(time.time()) + VAPID_TOKEN_LIFETIME_SECONDS
@@ -247,6 +337,18 @@ def send_test(db: Session, device: DeviceSubscription) -> bool:
     is to start an agent and wait for it to finish — and when it does not
     work, as it did not, that tells you nothing about why. This says so
     immediately, and leaves the reason on the device.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    device : DeviceSubscription
+        The device.
+
+    Returns
+    -------
+    bool
+        Whether it was sent.
     """
     if not notifications_configured():
         return False
@@ -281,6 +383,16 @@ def about_run(run: Run) -> tuple[str, str, str] | None:
     Split out from the sending so the wording is testable without a push
     service, and so the decision about *which* transitions are worth an
     interruption sits in one readable place.
+
+    Parameters
+    ----------
+    run : Run
+        The run.
+
+    Returns
+    -------
+    tuple[str, str, str] | None
+        The kind, the title and the text, or `None`.
     """
     task = run.task
     what = task.title if task is not None else "A conversation"
@@ -308,7 +420,20 @@ def about_run(run: Run) -> tuple[str, str, str] | None:
 
 def about_run_and_notify(db: Session, run: Run) -> int:
     """The trigger. Called from `finish_run`, which every terminal transition
-    passes through, and which is the reason this needs no hooks of its own."""
+    passes through, and which is the reason this needs no hooks of its own.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run : Run
+        The run.
+
+    Returns
+    -------
+    int
+        How many devices were told.
+    """
     decided = about_run(run)
     if decided is None:
         return 0

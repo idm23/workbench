@@ -28,11 +28,13 @@ from pathlib import Path
 
 import httpx
 
-from workbench.config import github_token, host, instance, port, repo_root, service_name
+from workbench.config.paths import repo_root
+from workbench.config.secrets import github_token
+from workbench.config.service import host, instance, port, service_name
 from workbench.database.db import get_session_factory
 from workbench.database.models import Project, Run, Task, User
-from workbench.doctor import PAGE_STATUS_TIMEOUT_SECONDS
 from workbench.git.revision import head_revision
+from workbench.health.page import PAGE_STATUS_TIMEOUT_SECONDS
 from workbench.logs import BOLD, GREEN, RED, YELLOW, configure_console_logging, paint
 
 logger = logging.getLogger(__name__)
@@ -61,6 +63,22 @@ class Results:
     failures: list[str] = field(default_factory=list)
 
     def check(self, description: str, condition: bool, detail: str = "") -> bool:
+        """Record whether one thing about the deployment holds.
+
+        Parameters
+        ----------
+        description : str
+            What is being checked.
+        condition : bool
+            Whether it held.
+        detail : str, default ''
+            What to add to the message if it did not.
+
+        Returns
+        -------
+        bool
+            `condition`.
+        """
         if condition:
             logger.info("  %s   %s", paint(GREEN, "ok"), description)
             self.passed += 1
@@ -70,6 +88,13 @@ class Results:
         return False
 
     def note(self, message: str) -> None:
+        """Say something that is neither a pass nor a failure.
+
+        Parameters
+        ----------
+        message : str
+            What to say.
+        """
         logger.warning("  %s %s", paint(YELLOW, "note"), message)
 
 
@@ -79,7 +104,13 @@ def revision() -> str:
 
 
 def check_service(results: Results) -> None:
-    """The app is up, and up because of the deploy rather than a restart loop."""
+    """The app is up, and up because of the deploy rather than a restart loop.
+
+    Parameters
+    ----------
+    results : Results
+        Where to record what was found.
+    """
     base = f"http://{host()}:{port()}"
     try:
         healthz = httpx.get(f"{base}/healthz", timeout=5.0)
@@ -121,6 +152,11 @@ def check_restored_data(results: Results) -> None:
     This is the point of staging. Counting rows is not much of a test on its
     own, but these rows arrived through a real migration of real production
     data, which is the step that cannot be rehearsed anywhere else.
+
+    Parameters
+    ----------
+    results : Results
+        Where to record what was found.
     """
     session = get_session_factory()()
     try:
@@ -151,6 +187,11 @@ def check_pages_render(results: Results) -> None:
     patterns, so this checks what the deployed revision actually serves. A
     route that does not exist yet is simply never linked to and never probed,
     and starts being covered on its own the commit it ships.
+
+    Parameters
+    ----------
+    results : Results
+        Where to record what was found.
     """
     base = f"http://{host()}:{port()}"
     session = get_session_factory()()
@@ -205,7 +246,13 @@ def _linked_paths(client: httpx.Client, pages: Sequence[str]) -> set[str]:
 
 
 def check_schema_at_head(results: Results) -> None:
-    """Staging is running the migrations this commit ships, not older ones."""
+    """Staging is running the migrations this commit ships, not older ones.
+
+    Parameters
+    ----------
+    results : Results
+        Where to record what was found.
+    """
     alembic = repo_root() / ".venv" / "bin" / "alembic"
     result = subprocess.run(
         [str(alembic), "check"], cwd=repo_root(), capture_output=True, text=True, check=False
@@ -218,7 +265,22 @@ def check_schema_at_head(results: Results) -> None:
 
 
 def report(sha: str, success: bool, summary: str) -> bool:
-    """Post the commit status. Returns whether GitHub accepted it."""
+    """Post the commit status. Returns whether GitHub accepted it.
+
+    Parameters
+    ----------
+    sha : str
+        The commit to attach it to.
+    success : bool
+        Whether staging passed.
+    summary : str
+        One line, shown beside the commit.
+
+    Returns
+    -------
+    bool
+        Whether GitHub accepted it.
+    """
     token = github_token()
     if token is None:
         logger.error(
@@ -253,6 +315,7 @@ def report(sha: str, success: bool, summary: str) -> bool:
 
 
 def main() -> int:
+    """Check staging, and report the verdict to GitHub unless told not to."""
     configure_console_logging()
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

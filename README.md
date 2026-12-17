@@ -67,7 +67,7 @@ Any of the three joins the tailnet unattended, tagged so its key never expires, 
 
 `install.sh` itself is a short shell bootstrap whose only job is getting `uv` onto the machine and
 picking which installer to hand off to — `install_core.py` or `install_node.py`, sharing everything
-in `install.py`. They import `workbench.config`, so the port and database path cannot drift from
+in `setup/`. They import `workbench.config`, so the port and database path cannot drift from
 what the running app uses.
 
 Re-running it is safe — every step checks before acting, and your data is untouched.
@@ -82,20 +82,21 @@ Re-running it is safe — every step checks before acting, and your data is unto
 | | |
 |---|---|
 | `install.sh` | The only entry point — a ~12-line bootstrap that installs `uv` and hands off. |
-| `src/workbench/install.py` | What both installers are made of. Python, so it shares config with the app. |
+| `src/workbench/setup/` | What both installers are made of. Python, so it shares config with the app. |
 | `src/workbench/install_core.py` | The head's install: the app, the database, the runs. |
-| `src/workbench/install_node.py` | A node's install: a GPU serving a model, and nothing else. |
-| `src/workbench/app.py` | The web application: routes and templates. |
-| `src/workbench/agents/` | The backends behind one seam: `claude.py`, and `local.py` for your own GPU. |
+| `src/workbench/install_node.py` | A node's install: a GPU serving a model, and nothing else. Its steps are in `node/`. |
+| `src/workbench/app.py` | The web application, put together from the routes in `web/` and the pages in `templates/`. |
+| `src/workbench/agents/` | The backends behind one seam: `claude.py`, and `local.py` for your own GPU, whose tools are in `toolset/`. |
 | `src/workbench/remote_control.py` | Keeps a standing, remote-controllable Claude session up on the head. |
-| `src/workbench/database/` | `models.py` (the schema) and `db.py` (engine and sessions). |
-| `src/workbench/git/` | `github.py`, `worktrees.py`, `revision.py` — everything that shells to git. |
+| `src/workbench/database/` | `models.py` (the schema), `states.py` (the states a row can be in) and `db.py` (engine and sessions). |
+| `src/workbench/git/` | `commands.py`, `worktrees.py`, `changes.py`, `pushing.py`, `github.py` — everything that shells to git. |
+| `src/workbench/runs/` | A run's life: `lifecycle.py` starts one, `runner.py` carries it out, `store.py` writes it down. |
 | `src/workbench/tasks/` | `tree.py` (the shape a page renders) and `store.py` (every write). |
 | `src/workbench/api.py` | The JSON routes, over the same operations as the forms. |
 | `src/workbench/nodes.py` | Which machine serves a model, and how this one reaches it. |
-| `src/workbench/deploy.py` | Pulls, migrates, and restarts. Run on a timer; see below. |
-| `src/workbench/doctor.py` | What still needs a person, and whether they have done it. |
-| `src/workbench/config.py` | Everything read from the environment, with repo-relative defaults. |
+| `src/workbench/deploy.py` | Pulls, migrates, and restarts. Run on a timer; see below. Its steps are in `rollout/`. |
+| `src/workbench/doctor.py` | What still needs a person, and whether they have done it. Its checks are in `health/`. |
+| `src/workbench/config/` | Everything read from the environment, with repo-relative defaults. |
 | `alembic/` | Migrations. Applied by the installer and by every deploy. |
 | `scripts/` | The end-to-end tests and the staging acceptance run. |
 | `deploy/*.template` | The systemd units, rendered with detected paths. |

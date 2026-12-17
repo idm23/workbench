@@ -7,15 +7,8 @@ module and their behaviour is pinned here rather than in any one caller.
 
 from sqlalchemy.orm import Session
 
-from workbench.database.models import (
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunOutcome,
-    RunPhase,
-    RunStatus,
-    Task,
-)
+from workbench.database.models import Run, RunEvent, Task
+from workbench.database.states import RunEventKind, RunOutcome, RunPhase, RunStatus
 from workbench.runs.store import (
     append_event,
     append_input,
@@ -31,6 +24,7 @@ from workbench.runs.store import (
 
 
 def test_a_new_run_is_queued_with_nothing_started(db: Session, task: Task) -> None:
+    """A new run is queued with nothing started."""
     run = create_run(db, task, RunPhase.PLAN, backend="fake")
 
     assert run.status is RunStatus.QUEUED
@@ -39,6 +33,7 @@ def test_a_new_run_is_queued_with_nothing_started(db: Session, task: Task) -> No
 
 
 def test_sequence_numbers_start_at_one_and_increase(db: Session, run: Run) -> None:
+    """Sequence numbers start at one and increase."""
     first = append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
     second = append_event(db, run.id, RunEventKind.TEXT, {"text": "b"})
 
@@ -46,6 +41,7 @@ def test_sequence_numbers_start_at_one_and_increase(db: Session, run: Run) -> No
 
 
 def test_sequences_are_independent_per_run(db: Session, task: Task, run: Run) -> None:
+    """Sequences are independent per run."""
     other = create_run(db, task, RunPhase.PLAN, backend="fake")
     append_event(db, run.id, RunEventKind.TEXT, {"text": "a"})
 
@@ -77,6 +73,7 @@ def test_the_launch_is_recorded_before_anything_runs(db: Session, run: Run) -> N
 
 
 def test_starting_a_run_logs_the_transition(db: Session, run: Run) -> None:
+    """Starting a run logs the transition."""
     mark_running(db, run)
 
     events = db.query(RunEvent).filter_by(run_id=run.id).all()
@@ -85,6 +82,7 @@ def test_starting_a_run_logs_the_transition(db: Session, run: Run) -> None:
 
 
 def test_finishing_records_the_outcome_and_the_time(db: Session, run: Run) -> None:
+    """Finishing records the outcome and the time."""
     finish_run(db, run, RunStatus.SUCCEEDED, summary="Did it.")
 
     assert run.status is RunStatus.SUCCEEDED
@@ -103,6 +101,7 @@ def test_finishing_clears_the_handle(db: Session, run: Run) -> None:
 
 
 def test_finishing_leaves_fields_it_was_not_given(db: Session, run: Run) -> None:
+    """Finishing leaves fields it was not given."""
     finish_run(db, run, RunStatus.FAILED, error="boom")
 
     assert run.error == "boom"
@@ -148,6 +147,7 @@ def test_reporting_an_outcome_is_visible_before_the_run_finishes(db: Session, ru
 
 
 def test_reporting_an_outcome_with_no_detail_leaves_it_unset(db: Session, run: Run) -> None:
+    """Reporting an outcome with no detail leaves it unset."""
     report_outcome(db, run, RunOutcome.FINISHED)
 
     assert run.agent_outcome is RunOutcome.FINISHED
@@ -155,11 +155,13 @@ def test_reporting_an_outcome_with_no_detail_leaves_it_unset(db: Session, run: R
 
 
 def test_create_run_with_login(db: Session, task: Task) -> None:
+    """A run can be created with a login."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="fake", login="ian@example.com")
     assert run.login == "ian@example.com"
 
 
 def test_create_run_without_login(db: Session, task: Task) -> None:
+    """A run created without a login has none."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="fake")
     assert run.login is None
 
@@ -168,6 +170,7 @@ def test_create_run_without_login(db: Session, task: Task) -> None:
 
 
 def test_input_sequence_numbers_start_at_one_and_increase(db: Session, run: Run) -> None:
+    """Input sequence numbers start at one and increase."""
     first = append_input(db, run.id, "hello")
     second = append_input(db, run.id, "again")
 
@@ -185,6 +188,7 @@ def test_input_and_event_sequences_are_independent(db: Session, run: Run) -> Non
 
 
 def test_fetch_new_inputs_resumes_from_the_given_sequence(db: Session, run: Run) -> None:
+    """Only inputs after the given number are fetched."""
     append_input(db, run.id, "first")
     second = append_input(db, run.id, "second")
     third = append_input(db, run.id, "third")
@@ -196,6 +200,7 @@ def test_fetch_new_inputs_resumes_from_the_given_sequence(db: Session, run: Run)
 
 
 def test_fetch_new_inputs_is_empty_when_there_is_nothing_new(db: Session, run: Run) -> None:
+    """Nothing is fetched when there is nothing new."""
     append_input(db, run.id, "already delivered")
 
     assert fetch_new_inputs(db, run.id, after_seq=1) == []

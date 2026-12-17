@@ -1,7 +1,7 @@
 """The project's chat: every conversation session it has had, read as one thread.
 
 A project conversation is a run, and a run ends when nobody has typed for a
-while (`config.input_idle_seconds`). The next message starts another run that
+while (`config.runs.input_idle_seconds`). The next message starts another run that
 resumes the same session, so to the agent it is one conversation. This is what
 makes it read as one to a person too: the page beside the task tree shows the
 chat parts of all those runs in order, with a marker where a new session began.
@@ -18,7 +18,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Run, RunEvent, RunEventKind, RunPhase, RunStatus
+from workbench.database.models import Run, RunEvent
+from workbench.database.states import RunEventKind, RunPhase, RunStatus
 
 #: What the chat shows of a run. Everything else is on the run's page.
 CHAT_KINDS = (RunEventKind.INPUT, RunEventKind.TEXT, RunEventKind.TOOL_USE)
@@ -49,7 +50,22 @@ type ChatEntry = ChatMessage | SessionStart
 
 def chat_history(db: Session, project_id: int, limit: int = CHAT_HISTORY_LIMIT) -> list[ChatEntry]:
     """The newest `limit` chat messages of this project, oldest first, with
-    a `SessionStart` before each run's first message."""
+    a `SessionStart` before each run's first message.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+    limit : int, default CHAT_HISTORY_LIMIT
+        How many to return at most.
+
+    Returns
+    -------
+    list[ChatEntry]
+        The messages.
+    """
     newest_first = db.execute(
         select(RunEvent.run_id, RunEvent.seq, RunEvent.kind, RunEvent.payload)
         .join(Run, Run.id == RunEvent.run_id)
@@ -86,6 +102,18 @@ def failed_without_a_word(db: Session, project_id: int) -> Run | None:
     A session that dies at authentication writes no chat message at all, so
     `chat_history` would never show it. Someone who typed and got nothing
     back needs to see why.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    Run | None
+        The run, or `None`.
     """
     run = db.scalars(
         select(Run)

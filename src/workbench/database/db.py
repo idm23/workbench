@@ -9,7 +9,7 @@ from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import ConnectionPoolEntry
 
-from workbench.config import database_url, ensure_data_dir
+from workbench.config.paths import database_url, ensure_data_dir
 
 
 def _configure_sqlite(
@@ -32,6 +32,16 @@ def make_engine(url: str) -> Engine:
 
     Separate from get_engine() so tests can point at a temporary database and
     still exercise the same connection setup the application uses.
+
+    Parameters
+    ----------
+    url : str
+        The database; this instance's own when omitted.
+
+    Returns
+    -------
+    Engine
+        The engine.
     """
     engine = create_engine(url)
     event.listen(engine, "connect", _configure_sqlite)
@@ -51,6 +61,7 @@ def get_engine() -> Engine:
 
 @cache
 def get_session_factory() -> sessionmaker[Session]:
+    """What makes the process's sessions, whose rows stay readable after a commit."""
     return sessionmaker(bind=get_engine(), expire_on_commit=False)
 
 

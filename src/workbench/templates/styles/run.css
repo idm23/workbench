@@ -1,0 +1,194 @@
+  /* A run's page: metadata, then the event log as it arrives. */
+  h2.section {
+    font-size: var(--text-2xs);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--muted);
+    font-weight: 700;
+    margin: var(--space-7) 0 var(--space-3);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .run-meta {
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-1) var(--space-4);
+    margin-bottom: var(--space-5);
+    background: var(--panel);
+    box-shadow: 0 1px 2px var(--shadow-soft);
+  }
+  .run-meta > div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-2) 0;
+    font-size: var(--text-sm);
+    border-top: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+  }
+  .run-meta > div:first-child { border-top: none; }
+  .run-meta span:first-child { color: var(--muted); flex: 0 0 auto; }
+  .block {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--space-4);
+    margin: 0 0 var(--space-5);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    box-shadow: 0 1px 2px var(--shadow-soft);
+    /* Long tool output and diffstats scroll inside their own box rather than
+       making the whole page scroll sideways on a phone. */
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Rendered Markdown — a run's plan, summary, and its own prose events, via
+     the `markdown` Jinja filter (see rendering.py). Layered onto `.block` or
+     `.ev-body`, both of which set `white-space: pre-wrap` for the plain text
+     they show elsewhere (a diffstat, a tool result); this rule has to win
+     that fight, since HTML already carries its own line breaks and
+     preserving the source's whitespace on top would double them up. Beyond
+     that this borrows the page's existing rhythm — heading weight, muted
+     code background — rather than a separate typographic scale, since
+     nothing rendered here is more than a few paragraphs long. */
+  .prose { white-space: normal; }
+  .prose > :first-child { margin-top: 0; }
+  .prose > :last-child { margin-bottom: 0; }
+  .prose p, .prose ul, .prose ol, .prose blockquote, .prose pre { margin: 0 0 .75em; }
+  .prose ul, .prose ol { padding-left: 1.3em; }
+  .prose li + li { margin-top: .25em; }
+  .prose h1, .prose h2, .prose h3, .prose h4, .prose h5, .prose h6 {
+    margin: 1em 0 .4em;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .prose h1 { font-size: 1.3em; }
+  .prose h2 { font-size: 1.15em; }
+  .prose h3, .prose h4, .prose h5, .prose h6 { font-size: 1.05em; }
+  .prose code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9em;
+    background: var(--panel-2);
+    border-radius: .3em;
+    padding: .1em .35em;
+  }
+  .prose pre {
+    background: var(--panel-2);
+    border: 1px solid var(--rule);
+    border-radius: .6em;
+    padding: .7em .85em;
+    overflow-x: auto;
+  }
+  .prose pre code { background: none; padding: 0; }
+  .prose blockquote {
+    border-left: 3px solid var(--rule);
+    padding-left: .85em;
+    color: var(--muted);
+  }
+  .prose a { color: var(--accent); text-decoration: underline; text-underline-offset: .15em; }
+  .prose hr { border: none; border-top: 1px solid var(--rule); margin: 1em 0; }
+
+  /* Folding a long plan or task body on the tree.
+
+     The whole document is rendered and then *clipped*, rather than the text
+     being cut in two and each half rendered separately — Markdown split at a
+     character offset is two invalid documents (a fence opened in one half and
+     closed in the other), which is what this replaced.
+
+     `<details>` normally shows nothing but its `<summary>` when closed. The
+     `display: block` below overrides that so a few lines stay visible as a
+     peek, with a mask fading them out. If a browser refuses the override the
+     result is a plain `<details>`: the peek is gone, the toggle still opens
+     the full plan. Degraded, never broken — which is why the summary carries
+     its own label rather than relying on the peek to say what it is. */
+  .foldable { margin-top: var(--space-2); }
+  .foldable > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--accent);
+    /* Above the fading peek, which is pulled up underneath it. */
+    position: relative;
+    z-index: 1;
+  }
+  .foldable > summary::-webkit-details-marker { display: none; }
+  .foldable > summary::after { content: "show more"; }
+  .foldable[open] > summary::after { content: "show less"; }
+  .foldable > .prose { display: block; }
+  .foldable:not([open]) > .prose {
+    max-height: 4.5em;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+            mask-image: linear-gradient(to bottom, #000 45%, transparent 100%);
+  }
+  /* The peek reads as the thing being disclosed, so it sits above the
+     toggle; source order keeps <summary> first, as the element requires. */
+  .foldable > .prose { order: -1; }
+  .foldable { display: flex; flex-direction: column; }
+
+  /* The event log, as a stack of cards rather than a divided list — closer
+     to a chat transcript, which is what a project conversation actually is.
+     The left border is each kind's whole identity; the background only
+     lifts `text` and `input` slightly above the rest, since those are what a
+     person actually reads and everything else is supporting detail. */
+  ul.events { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .ev {
+    display: flex;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-3);
+    border-radius: var(--radius-md);
+    border-left: 3px solid var(--rule);
+    background: var(--panel-2);
+    font-size: var(--text-sm);
+  }
+  .ev-kind {
+    flex: 0 0 5.6rem; /* fits TOOL_RESULT at --text-2xs */
+    font-size: var(--text-2xs);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-weight: 700;
+    color: var(--muted);
+    padding-top: .2rem;
+  }
+  .ev-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+  .ev.text { background: var(--panel); border-left-color: var(--accent); }
+  /* Reasoning and tool plumbing are dimmed: they are worth being able to read
+     but should not compete with what the agent actually said. */
+  .ev.thinking .ev-body, .ev.tool_result .ev-body, .ev.notice .ev-body { color: var(--muted); }
+  .ev.tool_use { border-left-color: var(--fg); }
+  .ev.tool_use .ev-body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: var(--text-xs); }
+  .ev.status { border-left-color: var(--accent); }
+  .ev.status .ev-kind { color: var(--accent); }
+  /* What a person typed in, set apart so a conversation does not read as
+     one-sided. */
+  .ev.input { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); border-left-color: var(--accent); }
+  .ev.input .ev-kind { color: var(--accent); }
+  .ev.input .ev-body { font-weight: 650; color: var(--fg); }
+
+  .live-dot { font-size: var(--text-2xs); letter-spacing: .06em; color: var(--accent); font-weight: 700; }
+  .live-dot.on::before {
+    content: "";
+    display: inline-block;
+    width: .4rem; height: .4rem;
+    border-radius: 999px;
+    background: var(--accent);
+    margin-right: var(--space-1);
+    vertical-align: middle;
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .live-dot.on::before { animation: none; }
+  }
+  /* Same-origin navigations animate instead of flashing, so approving a plan
+     reads as a state change rather than a page load. Browsers without it
+     (Firefox, for now) get exactly the old behaviour. Task rows carry their
+     own `view-transition-name` in project_detail.html so they keep their
+     identity across the navigation rather than the whole page cross-fading. */
+  @media (prefers-reduced-motion: no-preference) {
+    @view-transition { navigation: auto; }
+    ::view-transition-group(*) { animation-duration: .18s; }
+  }

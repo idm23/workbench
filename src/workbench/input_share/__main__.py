@@ -16,6 +16,18 @@ from workbench.logs import configure_console_logging
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Open the window that shares this computer's keyboard and mouse.
+
+    Parameters
+    ----------
+    argv : Sequence[str] | None, default None
+        The command line, without the program's name.
+
+    Returns
+    -------
+    int
+        The exit code.
+    """
     configure_console_logging()
     parser = argparse.ArgumentParser(
         prog="python -m workbench.input_share",

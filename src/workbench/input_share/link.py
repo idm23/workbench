@@ -59,7 +59,20 @@ def injector_source() -> str:
 
 
 def ssh_argv(host: str, display: str) -> list[str]:
-    """The command that opens a session on `host`'s X display."""
+    """The command that opens a session on `host`'s X display.
+
+    Parameters
+    ----------
+    host : str
+        The node, as ssh knows it.
+    display : str
+        The X display.
+
+    Returns
+    -------
+    list[str]
+        The command.
+    """
     remote = f"python3 -u -c {shlex.quote(injector_source())} {shlex.quote(display)}"
     return [
         "ssh",
@@ -76,7 +89,18 @@ def ssh_argv(host: str, display: str) -> list[str]:
 
 
 def parse_greeting(line: str) -> Ready | Failed:
-    """What the node's first line says about the session."""
+    """What the node's first line says about the session.
+
+    Parameters
+    ----------
+    line : str
+        The line.
+
+    Returns
+    -------
+    Ready | Failed
+        The screen's size, or why the session failed.
+    """
     parts = line.strip().split(maxsplit=1)
     if len(parts) == 2 and parts[0] == inject.READY:
         size = parts[1].split()
@@ -98,6 +122,7 @@ class NodeLink:
         self._state: LinkState = Connecting()
 
     def start(self) -> None:
+        """Open the session on the node, without waiting for it to answer."""
         try:
             process = subprocess.Popen(
                 self._argv,
@@ -127,6 +152,13 @@ class NodeLink:
         return self._state
 
     def send(self, line: str) -> None:
+        """Send one line to the node, if the session is up.
+
+        Parameters
+        ----------
+        line : str
+            The line.
+        """
         if not isinstance(self._state, Ready) or self._process is None:
             return
         stdin = self._process.stdin

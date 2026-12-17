@@ -1,0 +1,104 @@
+{% if for_review %}
+  {# Tasks whose most recent run opened a pull request that's still open: the
+     work is done, and all that's left is a person's decision. Promoted above
+     the tree for the same reason "Ready to execute" is — the thing most
+     worth doing on the page shouldn't be something to scroll for. Rendered
+     ahead of "Ready to execute" itself: closing out finished work reads as
+     more immediately actionable than starting more of it. #}
+  <h2 class="section">Ready for review</h2>
+  <ul class="tree" style="margin-bottom: 1.75rem;">
+    {% for item in for_review %}
+      <li>
+        <div class="task">
+          <form method="post" action="/tasks/{{ item.node.task.id }}/status" style="border: none; padding: 0; margin: 0;">
+            <input type="hidden" name="new_status" value="done">
+            <button class="tick" type="submit" aria-label="Mark done"></button>
+          </form>
+          <div class="task-body">
+            <div class="task-title">{{ item.node.task.title }}</div>
+            <div class="task-actions">
+              <a class="slim" href="{{ item.pr_url }}" target="_blank" rel="noopener">View PR</a>
+              {{ talk_actions(item.node.task.id, item.pr_url) }}
+              <form method="post" action="/tasks/{{ item.node.task.id }}/sync">
+                <button class="slim secondary" type="submit">Sync</button>
+              </form>
+              <form method="post" action="/tasks/{{ item.node.task.id }}/delete">
+                <button class="slim danger" type="submit">Delete</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}
+
+{% if ready %}
+  {# Tasks one click away from starting or continuing execution: a plan
+     nobody has approved yet, or a task a plan's own decomposition already
+     judged fully specified. Both already have a one-click button further
+     down in the tree — this is what promotes them above it, plan text and
+     all, so the thing most worth doing on the page isn't something to
+     scroll for. #}
+  <h2 class="section">Ready to execute</h2>
+  <ul class="tree" style="margin-bottom: 1.75rem;">
+    {% for item in ready %}
+      <li>
+        <div class="task">
+          <div class="task-body">
+            <div class="task-title">{{ item.node.task.title }}</div>
+            {% if item.plan_text %}
+              {# The whole plan, rendered, then clipped by CSS — this is the
+                 page a plan is actually read on, so it gets the same
+                 Markdown the run's own page does. #}
+              <details class="task-note foldable">
+                <summary></summary>
+                <div class="prose">{{ item.plan_text | markdown }}</div>
+              </details>
+            {% endif %}
+            <div class="task-actions">
+              {% if item.run_id %}
+                <form method="post" action="/runs/{{ item.run_id }}/approve">
+                  <button class="slim" type="submit">{% if item.proposed_subtask_count %}Approve ({{ item.proposed_subtask_count }} subtask{{ 's' if item.proposed_subtask_count != 1 }}){% else %}Execute{% endif %}</button>
+                </form>
+                {# Beside Approve on purpose: this is the moment someone reads a
+                   plan and disagrees with it, and the alternative to arguing
+                   with it is approving something they did not want. #}
+                {{ talk_actions(item.node.task.id) }}
+              {% else %}
+                <form method="post" action="/tasks/{{ item.node.task.id }}/runs"
+                      style="display: flex; gap: .4rem; align-items: center; flex-wrap: wrap;">
+                  <input type="hidden" name="phase" value="execute">
+                  {% set choices = origin_choices.get(item.node.task.id) %}
+                  {% if choices %}
+                    <select name="origin" style="width: auto; margin-bottom: 0;" aria-label="Branch from">
+                      {% for value, label in choices %}
+                        <option value="{{ value }}"
+                          {{ 'selected' if value == (item.node.task.origin_ref or default_origin) }}
+                        >{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  {% endif %}
+                  {#- Only a choice when there is more than one to make; with
+                      exactly one, it still has to be sent, or the run falls
+                      back to the project's own default rather than the one
+                      option this project actually allows. -#}
+                  {% if agent_options|length > 1 %}
+                    <select name="agent" style="width: auto; margin-bottom: 0;" aria-label="Agent">
+                      {% for value, label in agent_options %}
+                        <option value="{{ value }}" {{ 'selected' if value == (execute_default or agent_default) }}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  {% elif agent_options %}
+                    <input type="hidden" name="agent" value="{{ agent_options[0][0] }}">
+                  {% endif %}
+                  <button class="slim" type="submit">Execute</button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}

@@ -45,7 +45,18 @@ class InvalidOrigin:
 
 
 def origin_choices(task: Task) -> list[tuple[str, str]]:
-    """(value, label) pairs for the dropdown shown when starting a task's first run."""
+    """(value, label) pairs for the dropdown shown when starting a task's first run.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        The choices.
+    """
     choices = [(DEV, "staging (dev)"), (PROD, "main (prod)")]
     choices += [
         (task_origin_value(other), f"{other.title} ({other.branch})")
@@ -60,6 +71,18 @@ def resolve_origin(task: Task, origin_ref: str | None) -> str | InvalidOrigin:
     Unset resolves to prod — the only sane default for a task nobody has
     chosen one for yet, such as one created through the JSON API or before
     this existed.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+    origin_ref : str | None
+        What was picked, or `None` for the default.
+
+    Returns
+    -------
+    str | InvalidOrigin
+        The ref, or why it cannot be used.
     """
     choice = origin_ref or PROD
 
@@ -83,6 +106,16 @@ def origin_branch_for(task: Task) -> str:
 
     Read long after the worktree was created, purely to render a diffstat —
     a since-renamed branch or a deleted origin task should not blank that out.
+
+    Parameters
+    ----------
+    task : Task
+        The task.
+
+    Returns
+    -------
+    str
+        The branch.
     """
     resolved = resolve_origin(task, task.origin_ref)
     return resolved if isinstance(resolved, str) else (task.project.default_branch or "main")

@@ -15,25 +15,19 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from workbench.database.base import Base
 from workbench.database.db import make_engine
-from workbench.database.models import (
-    Base,
-    Project,
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunPhase,
-    RunStatus,
-    Task,
-    User,
-)
+from workbench.database.models import Project, Run, RunEvent, Task, User
+from workbench.database.states import RunEventKind, RunPhase, RunStatus
 from workbench.jsontypes import json_str
-from workbench.runs.lifecycle import Chosen, choose_backend
+from workbench.runs import lifecycle
+from workbench.runs.choosing import Chosen, choose_backend
 from workbench.runs.store import append_event, create_run, finish_run
 
 
 @pytest.fixture
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on an empty database, with no default backend set."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     monkeypatch.delenv("WORKBENCH_AGENT_BACKEND", raising=False)
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
@@ -45,6 +39,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
 
 @pytest.fixture
 def project(db: Session) -> Project:
+    """A project with one task."""
     item = Project(user=User(name="ian"), owner="idm23", repo="workbench", github_url="u")
     db.add(Task(project=item, title="Add a healthz endpoint"))
     db.commit()
@@ -92,6 +87,7 @@ def test_with_no_fallback_nothing_moves(db: Session, project: Project) -> None:
 
 
 def test_a_spent_window_sends_the_run_to_the_fallback(db: Session, project: Project) -> None:
+    """A run goes to the fallback when the first backend's window is spent."""
     project.agent_backend = "claude"
     project.fallback_backend = "local"
     a_limit(db, project, backend="claude")
@@ -105,6 +101,7 @@ def test_a_spent_window_sends_the_run_to_the_fallback(db: Session, project: Proj
 
 
 def test_the_reason_says_when_the_window_comes_back(db: Session, project: Project) -> None:
+    """The reason says when the window comes back."""
     project.agent_backend = "claude"
     project.fallback_backend = "local"
     a_limit(db, project, backend="claude", resets_in_hours=3)
@@ -116,6 +113,7 @@ def test_the_reason_says_when_the_window_comes_back(db: Session, project: Projec
 
 
 def test_an_unspent_window_stays_where_it_was(db: Session, project: Project) -> None:
+    """An unspent window stays where it was."""
     project.agent_backend = "claude"
     project.fallback_backend = "local"
     a_limit(db, project, backend="claude", status="allowed")
@@ -136,6 +134,7 @@ def test_only_the_backends_own_word_moves_work(db: Session, project: Project) ->
 def test_a_window_that_has_since_reset_does_not_move_anything(
     db: Session, project: Project
 ) -> None:
+    """A window that has reset since does not move the run."""
     project.agent_backend = "claude"
     project.fallback_backend = "local"
     a_limit(db, project, backend="claude", resets_in_hours=-2)
@@ -156,6 +155,7 @@ def test_another_backends_limit_is_not_this_ones(db: Session, project: Project) 
 def test_a_fallback_this_machine_does_not_have_is_ignored(
     db: Session, project: Project, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A fallback this machine does not have is ignored."""
     project.agent_backend = "claude"
     project.fallback_backend = "gpt-9"
     a_limit(db, project, backend="claude")
@@ -167,6 +167,7 @@ def test_a_fallback_this_machine_does_not_have_is_ignored(
 
 
 def test_a_backend_cannot_fall_back_to_itself(db: Session, project: Project) -> None:
+    """A backend cannot fall back to itself."""
     project.agent_backend = "claude"
     project.fallback_backend = "claude"
     a_limit(db, project, backend="claude")
@@ -177,6 +178,7 @@ def test_a_backend_cannot_fall_back_to_itself(db: Session, project: Project) -> 
 def test_the_machine_default_is_what_gets_moved_when_nothing_is_chosen(
     db: Session, project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The machine default is what gets moved when nothing is chosen."""
     monkeypatch.setenv("WORKBENCH_AGENT_BACKEND", "claude")
     project.fallback_backend = "local"
     a_limit(db, project, backend="claude")
@@ -192,7 +194,6 @@ def test_a_moved_run_says_so_in_its_own_events(
 ) -> None:
     """A run that quietly went somewhere else is a result someone will later
     try to explain from the wrong premise."""
-    from workbench.runs import lifecycle
     from workbench.runs.lifecycle import start_run
 
     project.agent_backend = "claude"
@@ -217,7 +218,6 @@ def test_an_explicitly_chosen_backend_is_never_second_guessed(
     db: Session, project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Asking for one is a decision, not a preference to be improved on."""
-    from workbench.runs import lifecycle
     from workbench.runs.lifecycle import start_run
 
     project.agent_backend = "claude"
@@ -239,7 +239,6 @@ def test_continuing_a_run_never_moves_it(
     """A resume token means nothing to a backend that did not issue it, so
     failing over mid-conversation would start cold in the same worktree and
     look, from outside, exactly like the agent forgetting everything."""
-    from workbench.runs import lifecycle
     from workbench.runs.lifecycle import continue_run
 
     project.agent_backend = "claude"

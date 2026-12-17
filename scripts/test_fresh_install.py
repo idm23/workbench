@@ -54,6 +54,7 @@ class TestFailureError(Exception):
 
 
 def step(message: str) -> None:
+    """Announce the next stage of the test."""
     logger.info("\n%s", paint(BOLD, f"==> {message}"))
 
 
@@ -70,6 +71,7 @@ def docker(*args: str, check: bool = True) -> int:
 
 
 def docker_quiet(*args: str) -> str:
+    """Run a docker command without showing its output."""
     result = subprocess.run(["docker", *args], capture_output=True, text=True)
     if result.returncode != 0:
         raise TestFailureError(f"`docker {' '.join(args[:3])} ...` failed\n{result.stderr.strip()}")
@@ -77,12 +79,14 @@ def docker_quiet(*args: str) -> str:
 
 
 def docker_send(*args: str, data: bytes) -> None:
+    """Run a docker command with bytes on its standard input."""
     result = subprocess.run(["docker", *args], input=data)
     if result.returncode != 0:
         raise TestFailureError(f"`docker {' '.join(args[:3])} ...` failed")
 
 
 def require_docker() -> None:
+    """Check that docker is installed and running."""
     if shutil.which("docker") is None:
         raise TestFailureError("docker is required to run this test.")
 
@@ -114,6 +118,7 @@ def _without_build_artefacts(entry: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 
 def worktree_tarball() -> bytes:
+    """The working tree as a gzipped tar, without what a build leaves behind."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
         for entry in sorted(REPO_ROOT.iterdir()):
@@ -152,6 +157,7 @@ def _expect(container: str, shell: str, complaint: str) -> None:
 
 
 def run_test(image: str, from_github: bool, container: str) -> None:
+    """Install Workbench on a clean machine and check that it works."""
     step(f"Starting a clean {image} container")
     docker_quiet("run", "-d", "--name", container, image, "sleep", "infinity")
     logger.info("    %s", container)
@@ -346,7 +352,7 @@ def install_a_node(container: str) -> None:
     What is proved here is what a container *can* prove: that the node path
     runs to completion on a machine with no systemd and no GPU, records what it
     is, skips the database it does not have, and names both of the things it
-    could not do. The unit selection itself is a unit test — `tests/test_roles.py`
+    could not do. The unit selection itself is a unit test — `tests/roles/test_roles.py`
     — because installing units needs the systemd this container has not got.
     """
     step("Installing a node in the same container, as a second deployment")
@@ -387,6 +393,7 @@ def install_a_node(container: str) -> None:
 
 
 def main() -> int:
+    """Run the fresh install test in a container, and remove it afterwards."""
     configure_console_logging()
 
     # __doc__ is None under `python -OO`; argparse accepts None, so pass it

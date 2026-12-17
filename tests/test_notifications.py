@@ -15,16 +15,10 @@ import pytest
 from sqlalchemy.orm import Session
 
 from workbench import notifications
+from workbench.database.base import Base
 from workbench.database.db import make_engine
-from workbench.database.models import (
-    Base,
-    DeviceSubscription,
-    Project,
-    RunPhase,
-    RunStatus,
-    Task,
-    User,
-)
+from workbench.database.models import DeviceSubscription, Project, Task, User
+from workbench.database.states import RunPhase, RunStatus
 from workbench.notifications import (
     ALL_KINDS,
     RUN_FINISHED,
@@ -48,6 +42,7 @@ def keys(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session on an empty database."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -58,6 +53,7 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
 
 @pytest.fixture
 def user(db: Session) -> User:
+    """A user to notify."""
     person = User(name="ian")
     db.add(person)
     db.commit()
@@ -66,6 +62,7 @@ def user(db: Session) -> User:
 
 @pytest.fixture
 def task(db: Session, user: User) -> Task:
+    """One of that user's tasks."""
     project = Project(user=user, owner="idm23", repo="workbench", github_url="u")
     item = Task(project=project, title="Add a healthz endpoint")
     db.add(item)
@@ -101,6 +98,7 @@ def a_device(
     label: str = "iPhone",
     event_kinds: Sequence[str] | None = None,
 ) -> DeviceSubscription:
+    """A device that user has subscribed."""
     return subscribe(
         db,
         user,
@@ -116,6 +114,7 @@ def a_device(
 
 
 def test_a_question_is_something_only_you_can_unblock(db: Session, task: Task) -> None:
+    """A question is something only you can unblock."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     run.outcome_detail = "Should this replace the old endpoint?"
     finish_run(db, run, RunStatus.AWAITING_ANSWER)
@@ -131,6 +130,7 @@ def test_a_question_is_something_only_you_can_unblock(db: Session, task: Task) -
 
 
 def test_a_plan_waiting_to_be_read_is_too(db: Session, task: Task) -> None:
+    """A plan waiting to be read is something only you can unblock, too."""
     run = create_run(db, task, RunPhase.PLAN, backend="claude")
     finish_run(db, run, RunStatus.AWAITING_REVIEW)
 
@@ -144,6 +144,7 @@ def test_a_plan_waiting_to_be_read_is_too(db: Session, task: Task) -> None:
 
 
 def test_a_finished_run_is_news_rather_than_a_summons(db: Session, task: Task) -> None:
+    """A finished run is news rather than a summons."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     finish_run(db, run, RunStatus.SUCCEEDED, summary="Added the endpoint and a test.")
 
@@ -158,6 +159,7 @@ def test_a_finished_run_is_news_rather_than_a_summons(db: Session, task: Task) -
 
 
 def test_a_failure_says_why(db: Session, task: Task) -> None:
+    """A failure says why."""
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
     finish_run(db, run, RunStatus.FAILED, error="Tests fail and I could not find why.")
 
@@ -184,6 +186,7 @@ def test_cancelling_says_nothing(db: Session, task: Task) -> None:
 def test_a_run_ending_notifies_the_owner(
     db: Session, task: Task, user: User, sent: Sequence[Push]
 ) -> None:
+    """A run ending notifies the owner."""
     a_device(db, user)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
 
@@ -197,6 +200,7 @@ def test_a_run_ending_notifies_the_owner(
 def test_a_silenced_device_hears_nothing(
     db: Session, task: Task, user: User, sent: Sequence[Push]
 ) -> None:
+    """A silenced device hears nothing."""
     set_enabled(db, a_device(db, user), False)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
 
@@ -224,6 +228,7 @@ def test_a_device_can_want_only_the_interruptions(
 def test_another_persons_devices_are_not_told(
     db: Session, task: Task, user: User, sent: Sequence[Push]
 ) -> None:
+    """Another person's devices are not told."""
     stranger = User(name="someone-else")
     db.add(stranger)
     db.commit()
@@ -238,6 +243,7 @@ def test_another_persons_devices_are_not_told(
 def test_a_machine_with_no_keys_sends_nothing(
     db: Session, task: Task, user: User, sent: Sequence[Push], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A machine with no keys sends nothing."""
     monkeypatch.delenv("WORKBENCH_VAPID_PRIVATE_KEY")
     a_device(db, user)
     run = create_run(db, task, RunPhase.EXECUTE, backend="claude")
@@ -263,10 +269,12 @@ def test_subscribing_twice_from_one_device_is_one_device(db: Session, user: User
 
 
 def test_a_new_subscription_wants_everything_by_default(db: Session, user: User) -> None:
+    """A new subscription wants everything by default."""
     assert set(a_device(db, user).event_kinds) == set(ALL_KINDS)
 
 
 def test_re_subscribing_clears_a_previous_failure(db: Session, user: User) -> None:
+    """Re-subscribing clears a previous failure."""
     device = a_device(db, user)
     device.enabled = False
     device.last_error = "gone"
@@ -279,6 +287,7 @@ def test_re_subscribing_clears_a_previous_failure(db: Session, user: User) -> No
 
 
 def test_forgetting_a_device_removes_it(db: Session, user: User) -> None:
+    """Forgetting a device removes it."""
     forget(db, a_device(db, user))
 
     assert devices_for(db, user.id) == []
@@ -342,7 +351,7 @@ def test_the_default_subject_is_one_a_push_service_will_accept(
     refused — and the error names neither the setting nor the reason."""
     from py_vapid import _check_sub
 
-    from workbench.config import vapid_subject
+    from workbench.config.secrets import vapid_subject
 
     monkeypatch.delenv("WORKBENCH_VAPID_SUBJECT", raising=False)
 
@@ -350,9 +359,10 @@ def test_the_default_subject_is_one_a_push_service_will_accept(
 
 
 def test_a_configured_subject_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A configured contact is used for pushes."""
     monkeypatch.setenv("WORKBENCH_VAPID_SUBJECT", "mailto:ian@example.com")
 
-    from workbench.config import vapid_subject
+    from workbench.config.secrets import vapid_subject
 
     assert vapid_subject() == "mailto:ian@example.com"
 
@@ -418,6 +428,7 @@ def test_the_token_expires_inside_apples_window() -> None:
 
 
 def test_the_token_says_who_is_sending() -> None:
+    """A push's token names its sender."""
     from workbench.notifications import vapid_claims
 
     assert vapid_claims().sub.startswith("mailto:")
@@ -438,6 +449,7 @@ def test_a_test_push_reports_whether_it_worked(
 def test_a_failing_test_push_says_so(
     db: Session, user: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A failing test push says so."""
     from workbench.notifications import send_test
 
     device = a_device(db, user)
@@ -453,7 +465,7 @@ def test_the_subject_prefers_the_site_it_was_subscribed_from(
     mailto, semantically an address reserved so it can never exist. The site's
     own URL is real, reachable, and exactly the contact information the claim
     is for."""
-    from workbench.config import vapid_subject
+    from workbench.config.secrets import vapid_subject
 
     monkeypatch.delenv("WORKBENCH_VAPID_SUBJECT", raising=False)
 
@@ -462,7 +474,8 @@ def test_the_subject_prefers_the_site_it_was_subscribed_from(
 
 
 def test_an_explicit_subject_still_wins(monkeypatch: pytest.MonkeyPatch) -> None:
-    from workbench.config import vapid_subject
+    """A configured contact beats the device's own site."""
+    from workbench.config.secrets import vapid_subject
 
     monkeypatch.setenv("WORKBENCH_VAPID_SUBJECT", "https://chosen.example")
 
@@ -470,6 +483,7 @@ def test_an_explicit_subject_still_wins(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_a_device_signs_with_the_site_it_came_from(db: Session, user: User) -> None:
+    """A device signs with the site it came from."""
     from workbench.notifications import vapid_claims
 
     device = a_device(db, user)
@@ -512,7 +526,7 @@ def test_mismatched_keys_are_reported_rather_than_left_to_the_push_service(
     from cryptography.hazmat.primitives import serialization
     from py_vapid import Vapid01
 
-    from workbench.doctor import _keys_match
+    from workbench.health.head import keys_match
 
     one, other = Vapid01(), Vapid01()
     one.generate_keys()
@@ -537,6 +551,6 @@ def test_mismatched_keys_are_reported_rather_than_left_to_the_push_service(
         )
     )
 
-    assert _keys_match(private, mine) is True
-    assert _keys_match(private, theirs) is False
-    assert _keys_match("not-a-key", mine) is None
+    assert keys_match(private, mine) is True
+    assert keys_match(private, theirs) is False
+    assert keys_match("not-a-key", mine) is None

@@ -12,6 +12,7 @@ then they miss the real one.
 import json
 import subprocess
 import threading
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Never
@@ -20,25 +21,27 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from workbench import doctor
 from workbench.app import app
+from workbench.database.base import Base
 from workbench.database.db import get_db, make_engine
-from workbench.database.models import Base, Project, Task, User
+from workbench.database.models import Project, Task, User
+from workbench.health import page
 
 
 @pytest.fixture(autouse=True)
 def no_cached_answer() -> Iterator[None]:
     """The cache is process-wide, so tests would otherwise see each other."""
-    doctor._page_warnings_cache.cache_clear()
+    page.page_warnings_cache.cache_clear()
     yield
-    doctor._page_warnings_cache().settle()
-    doctor._page_warnings_cache.cache_clear()
+    page.page_warnings_cache().settle()
+    page.page_warnings_cache.cache_clear()
 
 
 @pytest.fixture
 def client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[TestClient, tuple[int, int]]]:
+    """The app, over the temporary database."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "test.db"))
     engine = make_engine(f"sqlite+pysqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
@@ -84,6 +87,7 @@ class FakeDoctor:
         self.calls = 0
 
     def __call__(self, argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Count the call, and answer as the doctor would."""
         self.calls += 1
         out = self.payload if self.stdout is None else None
         return subprocess.CompletedProcess(
@@ -92,6 +96,7 @@ class FakeDoctor:
 
 
 def a_check(key: str, state: str, **overrides: str | None) -> dict[str, str | None]:
+    """One check, as the doctor reports it in JSON."""
     return {
         "key": key,
         "title": f"title for {key}",
@@ -111,7 +116,7 @@ def test_an_unauthenticated_agent_warns_on_every_page(
     """A tree offering to start an agent that cannot authenticate is misleading
     on every page it appears on, not just on a run's."""
     monkeypatch.setattr(
-        doctor.subprocess,
+        subprocess,
         "run",
         FakeDoctor([a_check("agent-credential", "fail", fix="claude auth login --claudeai")]),
     )
@@ -126,8 +131,9 @@ def test_an_unauthenticated_agent_warns_on_every_page(
 def test_nothing_outstanding_means_no_banner(
     monkeypatch: pytest.MonkeyPatch, client: tuple[TestClient, tuple[int, int]]
 ) -> None:
+    """Nothing outstanding means no banner."""
     monkeypatch.setattr(
-        doctor.subprocess,
+        subprocess,
         "run",
         FakeDoctor([a_check("agent-credential", "ok")], returncode=0),
     )
@@ -142,7 +148,7 @@ def test_a_failure_and_a_warning_are_styled_apart(
     """ "Nobody can reach this from a phone" and "no agent can run" are not the
     same size of problem."""
     monkeypatch.setattr(
-        doctor.subprocess,
+        subprocess,
         "run",
         FakeDoctor(
             [
@@ -163,7 +169,7 @@ def test_findings_that_break_a_run_do_not_take_over_every_page(
 ) -> None:
     """A missing git identity breaks a run, and a run is where it is said."""
     monkeypatch.setattr(
-        doctor.subprocess,
+        subprocess,
         "run",
         FakeDoctor([a_check("git-identity", "fail"), a_check("deploy-key", "fail")]),
     )
@@ -177,7 +183,7 @@ def test_the_rate_limit_panel_is_still_there(
 ) -> None:
     """It lost its suppression flag in this change; it must not have lost the
     panel with it."""
-    monkeypatch.setattr(doctor.subprocess, "run", FakeDoctor([], returncode=0))
+    monkeypatch.setattr(subprocess, "run", FakeDoctor([], returncode=0))
     http, _ = client
 
     assert 'aria-label="Rate limits"' in http.get("/").text
@@ -189,7 +195,8 @@ def test_the_rate_limit_panel_is_still_there(
 def test_a_broken_checker_shows_nothing_rather_than_something_alarming(
     monkeypatch: pytest.MonkeyPatch, client: tuple[TestClient, tuple[int, int]]
 ) -> None:
-    monkeypatch.setattr(doctor.subprocess, "run", FakeDoctor([], stdout="not json at all"))
+    """A broken checker shows nothing rather than something alarming."""
+    monkeypatch.setattr(subprocess, "run", FakeDoctor([], stdout="not json at all"))
     http, _ = client
 
     assert 'aria-label="Setup"' not in http.get("/").text
@@ -198,10 +205,12 @@ def test_a_broken_checker_shows_nothing_rather_than_something_alarming(
 def test_a_probe_that_cannot_run_shows_nothing(
     monkeypatch: pytest.MonkeyPatch, client: tuple[TestClient, tuple[int, int]]
 ) -> None:
+    """A probe that cannot run shows nothing."""
+
     def explode(*_args: object, **_kwargs: object) -> Never:
         raise OSError("no such interpreter")
 
-    monkeypatch.setattr(doctor.subprocess, "run", explode)
+    monkeypatch.setattr(subprocess, "run", explode)
     http, _ = client
 
     assert http.get("/").status_code == 200
@@ -211,10 +220,12 @@ def test_a_probe_that_cannot_run_shows_nothing(
 def test_a_wedged_probe_does_not_hold_the_page_open(
     monkeypatch: pytest.MonkeyPatch, client: tuple[TestClient, tuple[int, int]]
 ) -> None:
+    """A wedged probe does not hold the page open."""
+
     def timeout(*_args: object, **_kwargs: object) -> Never:
         raise subprocess.TimeoutExpired(cmd="doctor", timeout=15)
 
-    monkeypatch.setattr(doctor.subprocess, "run", timeout)
+    monkeypatch.setattr(subprocess, "run", timeout)
     http, _ = client
 
     assert http.get("/").status_code == 200
@@ -224,9 +235,7 @@ def test_an_unknown_verdict_raises_no_banner(
     monkeypatch: pytest.MonkeyPatch, client: tuple[TestClient, tuple[int, int]]
 ) -> None:
     """No tailscale on this machine is not a misconfiguration of this machine."""
-    monkeypatch.setattr(
-        doctor.subprocess, "run", FakeDoctor([a_check("tailscale-serve", "unknown")])
-    )
+    monkeypatch.setattr(subprocess, "run", FakeDoctor([a_check("tailscale-serve", "unknown")]))
     http, _ = client
 
     assert 'aria-label="Setup"' not in http.get("/").text
@@ -237,10 +246,10 @@ def test_the_doctors_own_exit_code_is_not_read_as_failure(monkeypatch: pytest.Mo
     something to show. Treating non-zero as unreadable would blank the banner
     precisely when it was needed."""
     monkeypatch.setattr(
-        doctor.subprocess, "run", FakeDoctor([a_check("agent-credential", "fail")], returncode=1)
+        subprocess, "run", FakeDoctor([a_check("agent-credential", "fail")], returncode=1)
     )
 
-    assert len(doctor.page_warnings()) == 1
+    assert len(page.page_warnings()) == 1
 
 
 # --- The cache ----------------------------------------------------------------
@@ -252,7 +261,7 @@ def test_two_page_loads_inside_the_window_ask_once(
     """One subprocess per minute, not one per request. Four routes render this
     and a phone reloads freely."""
     fake = FakeDoctor([a_check("agent-credential", "fail")])
-    monkeypatch.setattr(doctor.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     http, _ = client
 
     http.get("/")
@@ -265,14 +274,14 @@ def test_the_answer_expires(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cached for a minute, not the life of the process: the whole point is
     that somebody goes and fixes it while this keeps running."""
     fake = FakeDoctor([a_check("agent-credential", "fail")])
-    monkeypatch.setattr(doctor.subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "run", fake)
     now = [0.0]
-    monkeypatch.setattr(doctor.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
 
-    doctor.page_warnings()
-    now[0] = doctor.PAGE_STATUS_TTL_SECONDS + 1.0
-    doctor.page_warnings()
-    doctor._page_warnings_cache().settle()
+    page.page_warnings()
+    now[0] = page.PAGE_STATUS_TTL_SECONDS + 1.0
+    page.page_warnings()
+    page.page_warnings_cache().settle()
 
     assert fake.calls == 2
 
@@ -284,9 +293,9 @@ def test_an_expired_answer_is_served_while_the_new_one_is_fetched(
     must not wait for it: it gets the last answer, and the next page gets the
     new one."""
     now = [0.0]
-    monkeypatch.setattr(doctor.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(doctor.subprocess, "run", FakeDoctor([a_check("agent-credential", "fail")]))
-    assert len(doctor.page_warnings()) == 1
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(subprocess, "run", FakeDoctor([a_check("agent-credential", "fail")]))
+    assert len(page.page_warnings()) == 1
 
     fixed = FakeDoctor([a_check("agent-credential", "ok")])
     started = threading.Event()
@@ -297,14 +306,14 @@ def test_an_expired_answer_is_served_while_the_new_one_is_fetched(
         release.wait(timeout=5)
         return fixed(argv, **kwargs)
 
-    monkeypatch.setattr(doctor.subprocess, "run", slow_and_fixed)
-    now[0] = doctor.PAGE_STATUS_TTL_SECONDS + 1.0
+    monkeypatch.setattr(subprocess, "run", slow_and_fixed)
+    now[0] = page.PAGE_STATUS_TTL_SECONDS + 1.0
 
-    assert len(doctor.page_warnings()) == 1, "the stale answer, without waiting"
+    assert len(page.page_warnings()) == 1, "the stale answer, without waiting"
     assert started.wait(timeout=5), "a refresh started behind the request"
-    assert len(doctor.page_warnings()) == 1, "still stale while it runs"
+    assert len(page.page_warnings()) == 1, "still stale while it runs"
 
     release.set()
-    doctor._page_warnings_cache().settle()
-    assert doctor.page_warnings() == ()
+    page.page_warnings_cache().settle()
+    assert page.page_warnings() == ()
     assert fixed.calls == 1, "two requests during one refresh started one probe"

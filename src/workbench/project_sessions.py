@@ -10,7 +10,7 @@ then does the part only root can — enabling, restarting and stopping
 (`python -m workbench.remote_control --project <id>`).
 
 A project gets a session when it has a clone here and may use Claude, signed
-in as the project's own login (`lifecycle.project_claude_login`): the work
+in as the project's own login (`choosing.project_claude_login`): the work
 account for a project restricted to it, the default login otherwise. A named
 login that has never been created is skipped rather than started, because it
 would sit at the CLI's sign-in screen — the doctor's job to report, not a
@@ -28,12 +28,12 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from workbench.config import claude_login_dir, project_sessions_dir
+from workbench.config.service import claude_login_dir, project_sessions_dir
 from workbench.database.db import session_scope
 from workbench.database.models import Project
 from workbench.git.worktrees import local_checkout
 from workbench.logs import configure_console_logging
-from workbench.runs.lifecycle import project_claude_login
+from workbench.runs.choosing import project_claude_login
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,18 @@ class SessionSpec:
 
 
 def spec_for(project: Project) -> SessionSpec | None:
+    """What a project's standing session should run as.
+
+    Parameters
+    ----------
+    project : Project
+        The project.
+
+    Returns
+    -------
+    SessionSpec | None
+        The session, or `None` if there is no clone or no login for one.
+    """
     checkout = local_checkout(project.owner, project.repo)
     if checkout is None:
         return None
@@ -79,16 +91,41 @@ def spec_for(project: Project) -> SessionSpec | None:
 
 
 def wanted_specs() -> dict[int, SessionSpec]:
+    """The session each project should have, by project id."""
     with session_scope() as db:
         projects = db.scalars(select(Project).order_by(Project.id)).all()
         return {p.id: spec for p in projects if (spec := spec_for(p)) is not None}
 
 
 def spec_path(project_id: int) -> Path:
+    """Where a project's session is written down.
+
+    Parameters
+    ----------
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    Path
+        The file.
+    """
     return project_sessions_dir() / f"{project_id}.json"
 
 
 def read_spec(project_id: int) -> SessionSpec | None:
+    """What a project's session was last written down as.
+
+    Parameters
+    ----------
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    SessionSpec | None
+        The session, or `None` if there is nothing readable.
+    """
     try:
         return SessionSpec(**json.loads(spec_path(project_id).read_text()))
     except OSError, ValueError, TypeError:
@@ -96,7 +133,13 @@ def read_spec(project_id: int) -> SessionSpec | None:
 
 
 def write_specs(specs: Mapping[int, SessionSpec]) -> None:
-    """Replace the directory's contents with exactly these specs."""
+    """Replace the directory's contents with exactly these specs.
+
+    Parameters
+    ----------
+    specs : Mapping[int, SessionSpec]
+        Each project's session, by project id.
+    """
     directory = project_sessions_dir()
     directory.mkdir(parents=True, exist_ok=True)
     for stale in directory.glob("*.json"):
@@ -109,6 +152,18 @@ def write_specs(specs: Mapping[int, SessionSpec]) -> None:
 
 
 def main(argv: Sequence[str]) -> int:
+    """Write down every session that should exist, and print their fingerprints.
+
+    Parameters
+    ----------
+    argv : Sequence[str]
+        The command line; only `write` is understood.
+
+    Returns
+    -------
+    int
+        The exit code.
+    """
     configure_console_logging()
     if argv != ["write"]:
         sys.stderr.write("usage: python -m workbench.project_sessions write\n")

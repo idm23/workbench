@@ -19,7 +19,8 @@ from datetime import UTC, datetime
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
-from workbench.database.models import Run, RunEvent, RunEventKind
+from workbench.database.models import Run, RunEvent
+from workbench.database.states import RunEventKind
 from workbench.jsontypes import JsonObject, json_number
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ class RateLimitReading:
 
     @property
     def label(self) -> str:
+        """What to call the window on a page."""
         return WINDOW_LABELS.get(self.window, self.window.replace("_", " "))
 
     @property
@@ -160,6 +162,7 @@ class RateLimitReading:
 
     @property
     def is_stale(self) -> bool:
+        """Whether the reading is too old to act on."""
         age = datetime.now(UTC) - self.observed_at
         return age.total_seconds() > MAX_AGE_HOURS * 3600
 
@@ -189,6 +192,18 @@ def exhausted_windows(db: Session, backend: str) -> list[RateLimitReading]:
     was reached and did not say when it would not be; believing it until it
     says otherwise is the conservative reading, and the cost of being wrong is
     one run going to the fallback.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    backend : str
+        The backend's name.
+
+    Returns
+    -------
+    list[RateLimitReading]
+        The windows.
     """
     now = datetime.now(UTC)
     return [
@@ -204,6 +219,18 @@ def latest_readings(db: Session, backend: str | None = None) -> list[RateLimitRe
     One row per window rather than a history: the question this answers is
     "how much is left", and only the last answer bears on it. Ordered by how
     close each window is to full so the one about to matter is read first.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    backend : str | None, default None
+        The backend's name.
+
+    Returns
+    -------
+    list[RateLimitReading]
+        The readings.
     """
     query = (
         select(RunEvent.payload, RunEvent.created_at)

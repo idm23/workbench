@@ -20,6 +20,7 @@ class RecordingSink:
     lines: list[str] = field(default_factory=list)
 
     def send(self, line: str) -> None:
+        """Record the line."""
         self.lines.append(line)
 
 
@@ -29,19 +30,24 @@ class RecordingDisplay:
     flushes: int = 0
 
     def key(self, keycode: int, pressed: bool) -> None:
+        """Record the key."""
         self.events.append(("key", keycode, int(pressed)))
 
     def button(self, button: int, pressed: bool) -> None:
+        """Record the button."""
         self.events.append(("button", button, int(pressed)))
 
     def move(self, x: int, y: int) -> None:
+        """Record the position."""
         self.events.append(("move", x, y))
 
     def flush(self) -> None:
+        """Count the flush."""
         self.flushes += 1
 
 
 def forwarder() -> tuple[Forwarder, RecordingSink]:
+    """A forwarder, and the record of what it sends."""
     sink = RecordingSink()
     return Forwarder(sink), sink
 
@@ -50,6 +56,7 @@ def forwarder() -> tuple[Forwarder, RecordingSink]:
 
 
 def test_a_key_tap_is_a_press_and_a_release() -> None:
+    """A key tap is a press and a release."""
     sent, sink = forwarder()
     sent.key_down(38, time_ms=1000)
     sent.key_up(38, time_ms=1080)
@@ -58,6 +65,7 @@ def test_a_key_tap_is_a_press_and_a_release() -> None:
 
 
 def test_auto_repeat_reaches_the_node_as_one_long_press() -> None:
+    """Autorepeat reaches the node as one long press."""
     sent, sink = forwarder()
     sent.key_down(22, time_ms=1000)
     for time_ms in (1500, 1533, 1566):
@@ -69,6 +77,7 @@ def test_auto_repeat_reaches_the_node_as_one_long_press() -> None:
 
 
 def test_a_fast_second_tap_is_not_mistaken_for_auto_repeat() -> None:
+    """A fast second tap is not mistaken for autorepeat."""
     sent, sink = forwarder()
     sent.key_down(38, time_ms=1000)
     sent.key_up(38, time_ms=1050)
@@ -79,6 +88,7 @@ def test_a_fast_second_tap_is_not_mistaken_for_auto_repeat() -> None:
 
 
 def test_a_release_without_a_press_is_not_forwarded() -> None:
+    """A release without a press is not forwarded."""
     sent, sink = forwarder()
     sent.key_up(38, time_ms=1000)
     sent.flush_releases()
@@ -87,6 +97,7 @@ def test_a_release_without_a_press_is_not_forwarded() -> None:
 
 
 def test_buttons_are_forwarded_once_each_way() -> None:
+    """Buttons are forwarded once each way."""
     sent, sink = forwarder()
     sent.button(1, pressed=True)
     sent.button(1, pressed=True)
@@ -95,6 +106,7 @@ def test_buttons_are_forwarded_once_each_way() -> None:
 
 
 def test_the_wheel_clicks_once_per_notch() -> None:
+    """The wheel clicks once per notch."""
     sent, sink = forwarder()
     sent.wheel(240, horizontal=False)
     sent.wheel(-120, horizontal=True)
@@ -102,6 +114,7 @@ def test_the_wheel_clicks_once_per_notch() -> None:
 
 
 def test_motion_sends_only_the_latest_position_and_only_when_it_moved() -> None:
+    """Motion sends only the latest position and only when it moved."""
     sent, sink = forwarder()
     sent.move(0.1, 0.1)
     sent.move(0.5, 1.7)
@@ -111,6 +124,7 @@ def test_motion_sends_only_the_latest_position_and_only_when_it_moved() -> None:
 
 
 def test_letting_go_releases_everything_on_the_node() -> None:
+    """Letting go releases everything on the node."""
     sent, sink = forwarder()
     sent.key_down(50, time_ms=1000)
     sent.key_up(50, time_ms=1100)
@@ -123,6 +137,7 @@ def test_letting_go_releases_everything_on_the_node() -> None:
 
 
 def test_the_injector_replays_lines_onto_the_display() -> None:
+    """The injector replays lines onto the display."""
     display = RecordingDisplay()
     injector = inject.Injector(display, width=1920, height=1080)
     for line in ("k 38 1", "k 38 0", "b 3 1", "b 3 0", "m 0.5 1.0", "m -1 0"):
@@ -138,6 +153,7 @@ def test_the_injector_replays_lines_onto_the_display() -> None:
 
 
 def test_the_injector_ignores_lines_it_does_not_understand() -> None:
+    """The injector ignores lines it does not understand."""
     display = RecordingDisplay()
     injector = inject.Injector(display, width=1920, height=1080)
     for line in ("", "k", "k x 1", "z 1 1", "m 0.5", "k 38 0"):
@@ -146,12 +162,14 @@ def test_the_injector_ignores_lines_it_does_not_understand() -> None:
 
 
 def test_everything_held_is_released_when_the_input_ends() -> None:
+    """Everything held is released when the input ends."""
     display = RecordingDisplay()
     inject.serve(display, 1920, 1080, io.StringIO("k 50 1\nk 38 1\nb 1 1\nk 38 0\n"))
     assert display.events[-2:] == [("key", 50, 0), ("button", 1, 0)]
 
 
 def test_the_injector_is_standard_library_and_python_310() -> None:
+    """The injector uses only the standard library, and syntax Python 3.10 has."""
     tree = ast.parse(injector_source(), feature_version=(3, 10))
     imported = {
         alias.name.split(".")[0]
@@ -168,6 +186,7 @@ def test_the_injector_is_standard_library_and_python_310() -> None:
 
 @pytest.mark.skipif(shutil.which("python3") is None, reason="no system python3")
 def test_the_injector_runs_as_sent_and_explains_a_missing_display() -> None:
+    """The injector runs as sent and explains a missing display."""
     finished = subprocess.run(
         ["python3", "-u", "-c", injector_source(), ":97"],
         input="",
@@ -184,12 +203,14 @@ def test_the_injector_runs_as_sent_and_explains_a_missing_display() -> None:
 
 
 def test_the_greeting_carries_the_resolution_or_the_reason() -> None:
+    """The greeting carries the resolution or the reason."""
     assert parse_greeting("ready 1920 1080\n") == Ready(width=1920, height=1080)
     assert parse_greeting("error no XTest\n") == Failed(reason="no XTest")
     assert isinstance(parse_greeting("Welcome to Ubuntu\n"), Failed)
 
 
 def test_the_remote_command_runs_the_injector_on_the_display_asked_for() -> None:
+    """The remote command runs the injector on the display asked for."""
     argv = ssh_argv("homebox-node-1", ":0")
     assert argv[0] == "ssh"
     assert "BatchMode=yes" in argv

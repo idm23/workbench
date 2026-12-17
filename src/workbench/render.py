@@ -16,7 +16,7 @@ for a headless NVIDIA box, and neither can be picked from documentation alone:
 
 This module exists so that question stays contained. `install()` is the one
 call site `install_gaming()` uses; everything about *which* backend and *how*
-it works lives behind it, keyed off `config.render_backend()`. Switching a
+it works lives behind it, keyed off `config.machine.render_backend()`. Switching a
 node from one to the other later is writing `_install_gamescope()` for real
 and flipping the marker — not touching `gaming.py`, the doctor, the polkit
 rule, or `install_gaming()`'s call site.
@@ -44,19 +44,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from workbench.config import GAMESCOPE, gaming_user, render_backend
-from workbench.install import (
-    SYSTEMD_DIR,
-    InstallError,
-    info,
-    render_unit,
-    restart_user_manager,
-    run,
-    run_as_account,
-    systemd_is_running,
-    warn,
-    write_privileged,
-)
+from workbench.config.machine import GAMESCOPE, gaming_user, render_backend
+from workbench.setup import system
+from workbench.setup.system import SYSTEMD_DIR, InstallError, info, warn
+from workbench.setup.unit_files import render_unit
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +103,7 @@ def _ensure_xorg_installed() -> bool:
         return True
     info(f"installing {' '.join(missing)}")
     try:
-        run(["apt-get", "install", "-y", *missing], privileged=True, stream=True)
+        system.run(["apt-get", "install", "-y", *missing], privileged=True, stream=True)
     except InstallError as error:
         warn(f"could not install {' '.join(missing)}: {error}")
         return False
@@ -126,7 +117,7 @@ def _write_xorg_conf() -> bool:
         info("Xorg configuration already up to date")
         return False
     X11_CONF_PATH.parent.mkdir(parents=True, exist_ok=True)
-    write_privileged(X11_CONF_PATH, rendered, staged_as="xorg-dummy.conf.staged")
+    system.write_privileged(X11_CONF_PATH, rendered, staged_as="xorg-dummy.conf.staged")
     info(f"wrote {X11_CONF_PATH}")
     return True
 
@@ -142,7 +133,9 @@ def _write_needrestart_conf() -> bool:
     rendered = render_unit("needrestart-workbench.conf.template")
     if NEEDRESTART_CONF_PATH.is_file() and NEEDRESTART_CONF_PATH.read_text() == rendered:
         return False
-    write_privileged(NEEDRESTART_CONF_PATH, rendered, staged_as="needrestart-workbench.staged")
+    system.write_privileged(
+        NEEDRESTART_CONF_PATH, rendered, staged_as="needrestart-workbench.staged"
+    )
     info(f"wrote {NEEDRESTART_CONF_PATH}, so an upgrade never restarts the render surface")
     return True
 
@@ -242,12 +235,12 @@ def converge_window_manager() -> bool:
     restarted, which re-adopts them the same way.
     """
     player = gaming_user()
-    if not player or not systemd_is_running():
+    if not player or not system.systemd_is_running():
         return False
     if not WINDOW_MANAGER_BINARY.exists():
         info(f"installing {WINDOW_MANAGER_PACKAGE}")
         try:
-            run(
+            system.run(
                 ["apt-get", "install", "-y", "--no-install-recommends", WINDOW_MANAGER_PACKAGE],
                 privileged=True,
                 stream=True,
@@ -266,15 +259,15 @@ def converge_window_manager() -> bool:
         info(f"wrote {target}")
 
     env = {"XDG_RUNTIME_DIR": f"/run/user/{account.pw_uid}"}
-    run_as_account(["systemctl", "--user", "daemon-reload"], account, extra_env=env)
-    result = run_as_account(
+    system.run_as_account(["systemctl", "--user", "daemon-reload"], account, extra_env=env)
+    result = system.run_as_account(
         ["systemctl", "--user", "enable", "--now", WINDOW_MANAGER_UNIT_NAME], account, extra_env=env
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         warn(f"could not start {WINDOW_MANAGER_UNIT_NAME} for '{player}': {detail}")
     elif changed:
-        run_as_account(
+        system.run_as_account(
             ["systemctl", "--user", "try-restart", WINDOW_MANAGER_UNIT_NAME],
             account,
             extra_env=env,
@@ -289,25 +282,25 @@ def remove_stale_user_x11_unit() -> bool:
     restart loop ends and the `default.target.wants` link in that account's
     home goes with it; the file itself is root's.
     """
-    if not STALE_USER_X11_UNIT.is_file() or not systemd_is_running():
+    if not STALE_USER_X11_UNIT.is_file() or not system.systemd_is_running():
         return False
     player = gaming_user()
     account = pwd.getpwnam(player) if player else None
     if account:
         env = {"XDG_RUNTIME_DIR": f"/run/user/{account.pw_uid}"}
-        result = run_as_account(
+        result = system.run_as_account(
             ["systemctl", "--user", "disable", "--now", X11_UNIT_NAME], account, extra_env=env
         )
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip()
             warn(f"could not stop the old user-level {X11_UNIT_NAME} for '{player}': {detail}")
     try:
-        run(["rm", "-f", str(STALE_USER_X11_UNIT)], privileged=True)
+        system.run(["rm", "-f", str(STALE_USER_X11_UNIT)], privileged=True)
     except InstallError as error:
         warn(f"could not remove {STALE_USER_X11_UNIT}: {error}")
         return False
     if account:
-        run_as_account(
+        system.run_as_account(
             ["systemctl", "--user", "daemon-reload"],
             account,
             extra_env={"XDG_RUNTIME_DIR": f"/run/user/{account.pw_uid}"},
@@ -327,7 +320,7 @@ def converge() -> None:
     that blanked for any reason - an earlier start, somebody's `xset` - comes
     back on its own.
     """
-    if render_backend() == GAMESCOPE or not systemd_is_running():
+    if render_backend() == GAMESCOPE or not system.systemd_is_running():
         return
     remove_stale_user_x11_unit()
     _write_xorg_conf()
@@ -345,7 +338,7 @@ def _write_x11_unit() -> bool:
         info(f"{X11_UNIT_NAME} already up to date")
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
-    write_privileged(target, rendered, staged_as=f"{X11_UNIT_NAME}.staged")
+    system.write_privileged(target, rendered, staged_as=f"{X11_UNIT_NAME}.staged")
     info(f"wrote {target}")
     return True
 
@@ -357,7 +350,7 @@ def _enable_system_unit() -> bool:
     why that was tried first and does not apply here.
     """
     try:
-        run(["systemctl", "enable", "--now", X11_UNIT_NAME], privileged=True)
+        system.run(["systemctl", "enable", "--now", X11_UNIT_NAME], privileged=True)
     except InstallError as error:
         warn(f"could not enable {X11_UNIT_NAME}: {error}")
         return False
@@ -391,7 +384,7 @@ def _write_display_environment(account: pwd.struct_passwd) -> bool:
 
 
 def _install_x11_dummy() -> bool:
-    if not systemd_is_running():
+    if not system.systemd_is_running():
         warn("no systemd here, so no render surface was installed.")
         info("A real gaming node would get an X server standing in for a monitor.")
         return False
@@ -405,7 +398,7 @@ def _install_x11_dummy() -> bool:
     _write_needrestart_conf()
     changed = _write_x11_unit()
     if changed:
-        run(["systemctl", "daemon-reload"], privileged=True)
+        system.run(["systemctl", "daemon-reload"], privileged=True)
 
     started = _enable_system_unit()
     if started:
@@ -418,7 +411,7 @@ def _install_x11_dummy() -> bool:
     if player:
         account = pwd.getpwnam(player)
         if _write_display_environment(account):
-            restart_user_manager(account)
+            system.restart_user_manager(account)
         if started:
             converge_window_manager()
 

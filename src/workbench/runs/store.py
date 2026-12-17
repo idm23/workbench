@@ -19,17 +19,8 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from workbench.database.models import (
-    Project,
-    Run,
-    RunEvent,
-    RunEventKind,
-    RunInput,
-    RunOutcome,
-    RunPhase,
-    RunStatus,
-    Task,
-)
+from workbench.database.models import Project, Run, RunEvent, RunInput, Task
+from workbench.database.states import RunEventKind, RunOutcome, RunPhase, RunStatus
 from workbench.jsontypes import JsonObject
 
 logger = logging.getLogger(__name__)
@@ -51,7 +42,27 @@ def create_run(
 
     `seed_message` is what an execute run is handed beyond its task: an
     approved plan written by a different agent, or a review's findings when
-    work is sent back. See `runner.prepare`.
+    work is sent back. See `preparing.prepare`.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+    phase : RunPhase
+        What the run is for.
+    backend : str
+        The backend's name.
+    login : str | None, default None
+        Which named login to use; the default one when omitted.
+    seed_message : str | None, default None
+        What a person typed to start it.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run = Run(
         task_id=task.id,
@@ -74,7 +85,24 @@ def create_conversation(
     phase to choose (`RunPhase.CONVERSATION` is the only one there is).
 
     `seed_message` is what someone typed to start it, from the chat beside
-    the task tree; see `prompts.seeded_conversation_prompt`."""
+    the task tree; see `prompts.seeded_conversation_prompt`.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    project : Project
+        The project.
+    backend : str
+        The backend's name.
+    seed_message : str | None, default None
+        What a person typed to start it.
+
+    Returns
+    -------
+    Run
+        The run.
+    """
     run = Run(
         project_id=project.id,
         phase=RunPhase.CONVERSATION,
@@ -121,6 +149,24 @@ def create_task_conversation(
     `seed_message` is optional: free text a person typed, or one of the
     canned shortcuts, to open with instead of the generic check-in. Left
     `None`, the run gets today's plain "someone wants to talk to you" prompt.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    task : Task
+        The task.
+    backend : str
+        The backend's name.
+    login : str | None, default None
+        Which named login to use; the default one when omitted.
+    seed_message : str | None, default None
+        What a person typed to start it.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run = Run(
         task_id=task.id,
@@ -143,6 +189,18 @@ def next_seq(db: Session, run_id: int) -> int:
     process ever writes a given run's events, which is what makes read-then-
     insert safe here; the unique constraint on `(run_id, seq)` is the backstop
     if that assumption ever stops holding.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+
+    Returns
+    -------
+    int
+        The number.
     """
     highest = db.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run_id))
     return (highest or 0) + 1
@@ -156,6 +214,22 @@ def append_event(
     Committed rather than batched because this table is how a run survives a
     restart and how the stream replays. An event still sitting in a transaction
     when the process dies never happened.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+    kind : RunEventKind
+        What kind of event it is.
+    payload : JsonObject | None, default None
+        What it carries.
+
+    Returns
+    -------
+    RunEvent
+        The event.
     """
     event = RunEvent(
         run_id=run_id,
@@ -175,6 +249,18 @@ def next_input_seq(db: Session, run_id: int) -> int:
     different tables with different readers, and numbering them together
     would make neither sequence dense — the runner's poll and the browser's
     replay each need their own gapless count.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+
+    Returns
+    -------
+    int
+        The number.
     """
     highest = db.scalar(select(func.max(RunInput.seq)).where(RunInput.run_id == run_id))
     return (highest or 0) + 1
@@ -186,6 +272,20 @@ def append_input(db: Session, run_id: int, body: str) -> RunInput:
     Committed for the same reason `append_event` is: the runner polls this
     table from an entirely different process, and an uncommitted row is
     invisible to it.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+    body : str
+        The message.
+
+    Returns
+    -------
+    RunInput
+        The message as queued.
     """
     row = RunInput(run_id=run_id, seq=next_input_seq(db, run_id), body=body)
     db.add(row)
@@ -199,6 +299,20 @@ def fetch_new_inputs(db: Session, run_id: int, after_seq: int) -> list[RunInput]
     The runner's poll loop calls this with the last sequence number it has
     already delivered, exactly how the browser's SSE replay resumes from
     `Last-Event-ID` against `run_events`.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run_id : int
+        The run.
+    after_seq : int
+        The last event already seen.
+
+    Returns
+    -------
+    list[RunInput]
+        The messages.
     """
     return list(
         db.scalars(
@@ -217,6 +331,22 @@ def record_launch(db: Session, run: Run, executor: str, handle: str) -> Run:
     while nothing knows how to stop it is unreachable, so the handle is stored
     first and the process started second. The worst case is then a handle
     pointing at something that never started, which reaping notices.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run : Run
+        The run.
+    executor : str
+        The executor's name.
+    handle : str
+        What the executor called the run's job.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run.executor = executor
     run.handle = handle
@@ -231,6 +361,18 @@ def mark_running(db: Session, run: Run) -> Run:
     different processes: one says how it was started, this says it is under
     way. Between them a run is `queued` with a handle, which is exactly what a
     unit that has been asked to start but has not reached ExecStart is.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run : Run
+        The run.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run.status = RunStatus.RUNNING
     db.commit()
@@ -246,6 +388,22 @@ def report_outcome(db: Session, run: Run, outcome: RunOutcome, detail: str | Non
     that kills the process before it would otherwise report anything, the
     same reasoning that makes every other run event its own committed
     transaction rather than something batched.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run : Run
+        The run.
+    outcome : RunOutcome
+        What the agent reported.
+    detail : str | None, default None
+        What it said about it.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run.agent_outcome = outcome
     if detail is not None:
@@ -280,6 +438,42 @@ def finish_run(
     `finished_at` is set for `awaiting_review` too. The run really has stopped;
     the *task* is what is unfinished, and `RunStatus.is_terminal` already draws
     that distinction for anyone who needs it.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    run : Run
+        The run.
+    status : RunStatus
+        How it ended.
+    plan : str | None, default None
+        The plan it wrote.
+    summary : str | None, default None
+        What it said it did.
+    diffstat : str | None, default None
+        What it changed.
+    error : str | None, default None
+        What went wrong.
+    resume_token : str | None, default None
+        The session to carry on.
+    model : str | None, default None
+        The model that did the work.
+    total_cost_usd : float | None, default None
+        What it cost, in dollars.
+    num_turns : int | None, default None
+        How many turns it took.
+    outcome_detail : str | None, default None
+        What the agent said about its outcome.
+    proposed_subtasks : JsonObject | None, default None
+        The subtasks its plan proposes.
+    pr_url : str | None, default None
+        The pull request it opened.
+
+    Returns
+    -------
+    Run
+        The run.
     """
     run.status = status
     if plan is not None:

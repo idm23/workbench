@@ -1,6 +1,6 @@
 """Which account a run bills.
 
-This lives in `config.py` rather than in a backend because it is Workbench's
+This lives in `config/agent.py` rather than in a backend because it is Workbench's
 decision, not a vendor's, and because the failure it guards against is silent.
 An `ANTHROPIC_API_KEY` reaching the service — exported in a shell, inherited
 from a parent process, or added to `/etc/workbench/env` for something else
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from workbench.config import (
+from workbench.config.agent import (
     agent_database,
     agent_environment,
     billing_mode,
@@ -21,6 +21,7 @@ from workbench.config import (
 
 
 def test_subscription_is_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Subscription is the default."""
     monkeypatch.delenv("WORKBENCH_BILLING", raising=False)
 
     assert billing_mode() == "subscription"
@@ -28,6 +29,7 @@ def test_subscription_is_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_an_api_key_is_stripped_under_a_subscription(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An API key is stripped under a subscription."""
     monkeypatch.delenv("WORKBENCH_BILLING", raising=False)
 
     env = agent_environment({"ANTHROPIC_API_KEY": "sk-test", "HOME": "/home/ian"})
@@ -52,6 +54,7 @@ def test_the_subscription_credential_is_left_alone(monkeypatch: pytest.MonkeyPat
 
 
 def test_metered_billing_has_to_be_asked_for_out_loud(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Metered billing happens only when it is asked for by name."""
     monkeypatch.setenv("WORKBENCH_BILLING", "api")
 
     env = agent_environment({"ANTHROPIC_API_KEY": "sk-test"})
@@ -117,6 +120,7 @@ def test_the_runner_keeps_the_real_database(
 def test_each_worktree_gets_its_own_scratch_database(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Each worktree gets its own scratch database."""
     monkeypatch.setenv("WORKBENCH_DB", str(tmp_path / "data" / "workbench.db"))
 
     first = agent_database(tmp_path / "task-1-one")

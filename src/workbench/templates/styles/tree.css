@@ -1,0 +1,57 @@
+  /* The task tree. Indentation is a left margin driven by depth rather than
+     nested <ul>s, so the template iterates one flat list and there is no
+     recursive Jinja macro to read — collapsing (see the page's own script)
+     works the same way, by hiding a contiguous run of later list items
+     rather than by hiding a DOM subtree. */
+  ul.tree { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+  /* A thin guide line at the parent's own indent level, so a nested task
+     visibly branches from something rather than just sitting further right.
+     `--depth` is set inline alongside the padding it already needs. */
+  ul.tree li[data-depth]:not([data-depth="0"]) { position: relative; }
+  ul.tree li[data-depth]:not([data-depth="0"])::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: -.6rem;
+    left: calc(1.25rem * (var(--depth) - 1) + .7rem);
+    width: 2px;
+    background: var(--rule);
+  }
+  ul.tree li[data-depth]:not([data-depth="0"]):last-child::before { bottom: 0; }
+  .task {
+    display: flex;
+    gap: var(--space-3);
+    align-items: flex-start;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    padding: var(--space-4) var(--space-4);
+    box-shadow: 0 1px 2px var(--shadow-soft);
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  /* A parent describes work rather than being work, so it reads as a
+     quieter container rather than another actionable card. */
+  .task.parent { background: var(--panel-2); }
+  .task-body { flex: 1; min-width: 0; }
+  .task-title { font-weight: 650; overflow-wrap: anywhere; }
+  .task.done { opacity: .72; }
+  .task.done .task-title { color: var(--muted); text-decoration: line-through; }
+  .task-note { color: var(--muted); font-size: var(--text-sm); margin-top: .15rem; }
+  /* A folded body: the disclosure triangle is replaced with a "more"/"less"
+     word, since the triangle alone reads as a bullet on a phone rather than
+     as something to tap. */
+  .task-note summary { cursor: pointer; list-style: none; }
+  .task-note summary::-webkit-details-marker { display: none; }
+  .task-note summary::after { content: "more"; color: var(--accent); font-weight: 600; margin-left: var(--space-1); }
+  .task-note[open] summary::after { content: "less"; }
+  .task-note-rest { margin-top: var(--space-1); }
+  .task-body .meter { max-width: 12rem; margin-top: var(--space-2); }
+  .task-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+  .task-actions form { border: none; padding: 0; margin: 0; }
+  /* A select sizes itself to its longest option, and a branch list can hold
+     a long one: without these the row, and then the page, scrolled sideways
+     on a phone. */
+  .task-actions form { max-width: 100%; min-width: 0; }
+  .task-actions select { max-width: 100%; }
+  /* A row whose only actions are in its menu gets no empty action strip. */
+  .task-actions:not(:has(*)) { display: none; }

@@ -1,0 +1,209 @@
+      <li data-depth="{{ node.depth }}" data-task="{{ node.task.id }}"{% if node.is_finished %} class="finished"{% endif %}
+          style="padding-left: {{ node.depth * 1.25 }}rem; --depth: {{ node.depth }}; view-transition-name: task-{{ node.task.id }};">
+        <div class="task {{ 'done' if effective_status == 'done' }} {{ 'busy' if busy }} {{ 'parent' if not node.is_leaf }}">
+          <form method="post" action="/tasks/{{ node.task.id }}/status" style="border: none; padding: 0; margin: 0;">
+            <input type="hidden" name="new_status"
+                   value="{{ 'open' if effective_status == 'done' else 'done' }}">
+            <button class="tick {{ 'checked' if effective_status == 'done' }}" type="submit"
+                    aria-label="{{ 'Reopen' if effective_status == 'done' else 'Mark done' }}"
+            >{{ '✓' if effective_status == 'done' else '' }}</button>
+          </form>
+          {% if not node.is_leaf %}
+            {# Collapses the whole subtree — see the script at the bottom of
+               the page. A task with children describes work rather than
+               being work, so this is the control that actually matters once
+               a project has more than a handful of tasks. #}
+            <button type="button" class="twist" aria-expanded="true" aria-label="Collapse subtasks">&rsaquo;</button>
+          {% endif %}
+
+          <div class="task-body">
+            <div class="task-title">{{ node.task.title }}</div>
+
+            {% if node.task.body %}
+              {# A planning note written for an agent, not a person skimming
+                 from a phone — so it is folded, and it is Markdown like
+                 everything else the model writes. #}
+              <details class="task-note foldable">
+                <summary></summary>
+                <div class="prose">{{ node.task.body | markdown }}</div>
+              </details>
+            {% endif %}
+
+            {% if node.progress %}
+              <div class="task-note">{{ node.progress }} done</div>
+              <span class="meter" role="meter" aria-valuenow="{{ node.progress_percent }}"
+                    aria-valuemin="0" aria-valuemax="100"
+                    aria-label="{{ node.progress }} subtasks done">
+                <span style="width: {{ node.progress_percent }}%;"></span>
+              </span>
+            {% endif %}
+
+            <div class="task-note">
+              {% if busy %}
+                {# The dot reads at a glance; the word is what carries the
+                   meaning for anyone the colour does not reach. #}
+                <a class="status {{ 'live' if busy.is_live else 'review' if busy.needs_attention else 'failed' if busy.status == 'failed' else 'pending' }}"
+                   href="/runs/{{ busy.run_id }}"
+                   style="text-decoration: none;"
+                   title="Run {{ busy.run_id }} is {{ busy.status }}"
+                ><span class="pip"></span>{{ busy.label }}</a>&nbsp;
+              {% endif %}
+              <span class="status {{ effective_status }}">{{ effective_status }}</span>
+              {% if node.task.branch %}
+                <span class="mono">&nbsp;{{ node.task.branch }}</span>
+              {% endif %}
+            </div>
+
+            {% if busy and busy.question %}
+              {# Shown rather than linked. A question nobody reads is a run
+                 nobody unblocks, and the entire cost of asking one was a
+                 person's attention in the first place. #}
+              <div class="msg notice">{{ busy.question }}</div>
+            {% endif %}
+
+            <div class="task-actions">
+              {% set pr_url = pr_urls.get(node.task.id) %}
+              {% if busy and busy.is_question %}
+                {# The agent asked something and stopped. Answering resumes its
+                   session, which is the same machinery Discuss uses — so this
+                   is that button under the name it has here, next to the thing
+                   it is about. #}
+                <button type="button" class="slim" data-open-discuss data-run="{{ busy.run_id }}">Answer</button>
+                <form method="post" action="/runs/{{ busy.run_id }}/cancel">
+                  <button class="slim secondary" type="submit">Discard</button>
+                </form>
+              {% elif busy and busy.needs_attention and busy.phase == 'review' %}
+                {# A review asked for changes, or reached no verdict, and nothing
+                   was published. The findings are on the run's page; the two
+                   ways forward are here. #}
+                <a class="slim" href="/runs/{{ busy.run_id }}">Read the review</a>
+                <form method="post" action="/runs/{{ busy.run_id }}/send-back">
+                  <button class="slim" type="submit">Send back</button>
+                </form>
+                <form method="post" action="/runs/{{ busy.run_id }}/publish">
+                  <button class="slim secondary" type="submit">Publish anyway</button>
+                </form>
+              {% elif busy and busy.needs_attention and busy.phase == 'plan' %}
+                {# A plan a person has not yet acted on. What approving does
+                   depends on what the plan decided: decompose, or carry out
+                   directly — the button says which before it is pressed. #}
+                <form method="post" action="/runs/{{ busy.run_id }}/approve">
+                  <button class="slim" type="submit">{% if busy.proposed_subtask_count %}Approve ({{ busy.proposed_subtask_count }} subtask{{ 's' if busy.proposed_subtask_count != 1 }}){% else %}Execute{% endif %}</button>
+                </form>
+                <form method="post" action="/runs/{{ busy.run_id }}/cancel">
+                  <button class="slim secondary" type="submit">Discard</button>
+                </form>
+              {% elif busy and busy.needs_attention %}
+                {# An execute run reported it needs re-planning: resume the
+                   same worktree and conversation, not a fresh choice. #}
+                <form method="post" action="/tasks/{{ node.task.id }}/runs">
+                  <input type="hidden" name="phase" value="plan">
+                  <button class="slim" type="submit">Plan</button>
+                </form>
+              {% elif busy and busy.status == 'failed' %}
+                {# Retries the same phase the failed run was attempting —
+                   not always "plan" — so a rate limit or a dropped connection
+                   resumes the same conversation via its resume token instead
+                   of asking a mid-execute agent to plan again. #}
+                <form method="post" action="/tasks/{{ node.task.id }}/runs">
+                  <input type="hidden" name="phase" value="{{ busy.phase }}">
+                  <button class="slim" type="submit">Retry</button>
+                </form>
+              {% elif busy %}
+                <form method="post" action="/runs/{{ busy.run_id }}/cancel">
+                  <button class="slim secondary" type="submit">Stop run</button>
+                </form>
+              {% elif node.is_leaf and checkout and not pr_url and effective_status not in ('done', 'cancelled') %}
+                {# Only leaves: a task with children describes work rather than
+                   being work, so an agent pointed at one has nothing single to
+                   do. And nothing can run before there is a checkout.
+                   And not once a PR exists: a task can be ticked back to
+                   `open` after being marked `done`, which would otherwise
+                   reoffer a fresh run next to a branch already out for
+                   review — `pr_url` outlives that toggle because it is never
+                   cleared, so it is checked here independently of status. #}
+                <form method="post" action="/tasks/{{ node.task.id }}/runs"
+                      style="display: flex; gap: .4rem; align-items: center; flex-wrap: wrap;">
+                  <input type="hidden" name="phase" value="{{ node.task.entry_phase or 'plan' }}">
+                  {% set choices = origin_choices.get(node.task.id) %}
+                  {% if choices %}
+                    {# Only a task with no worktree yet has anything to
+                       choose — once one exists its branch is fixed. #}
+                    <select name="origin" style="width: auto; margin-bottom: 0;"
+                            aria-label="Branch from">
+                      {% for value, label in choices %}
+                        {# Remembers a choice from an earlier attempt the
+                           executor refused — the concurrency cap, say —
+                           rather than silently reverting to main. #}
+                        <option value="{{ value }}"
+                          {{ 'selected' if value == (node.task.origin_ref or default_origin) }}
+                        >{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  {% endif %}
+                  {#- Only a choice when there is more than one to make; with
+                      exactly one, it still has to be sent, or the run falls
+                      back to the project's own default rather than the one
+                      option this project actually allows. -#}
+                  {% if agent_options|length > 1 %}
+                    <select name="agent" style="width: auto; margin-bottom: 0;" aria-label="Agent">
+                      {% for value, label in agent_options %}
+                        <option value="{{ value }}" {{ 'selected' if value == ((execute_default if node.task.entry_phase == 'execute' else none) or agent_default) }}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  {% elif agent_options %}
+                    <input type="hidden" name="agent" value="{{ agent_options[0][0] }}">
+                  {% endif %}
+                  <button class="slim" type="submit">{{ 'Execute' if node.task.entry_phase == 'execute' else 'Plan' }}</button>
+                </form>
+              {% endif %}
+              {% if pr_url %}
+                <a class="slim" href="{{ pr_url }}" target="_blank" rel="noopener">View PR</a>
+              {% endif %}
+            </div>
+          </div>
+          {#- Everything that is not the next step lives behind "…": a row
+              could carry seven buttons, and when they are all in view they
+              all look equally important. A native popover, so it
+              light-dismisses, closes on Escape, and needs no script. It is
+              anchored to its button where the browser supports anchor
+              positioning, and centred on the screen where it does not.
+              Delete is in here too, which puts one deliberate press in
+              front of the only irreversible action on the page. -#}
+          <button type="button" class="slim ghost more" popovertarget="task-menu-{{ node.task.id }}"
+                  aria-label="More actions" title="More actions"
+                  style="anchor-name: --task-menu-{{ node.task.id }};">&hellip;</button>
+          <div popover id="task-menu-{{ node.task.id }}" class="menu"
+               style="position-anchor: --task-menu-{{ node.task.id }};">
+            {{ talk_actions(node.task.id, pr_url) }}
+            {% if node.task.worktree_path and not (busy and busy.status in ('queued', 'running')) %}
+              {# A branch is set once, when its worktree is first created,
+                 and nothing brings it forward after that — safe to offer
+                 any time nothing is actively writing to the worktree,
+                 since the route itself refuses rather than reconciling. #}
+              <form method="post" action="/tasks/{{ node.task.id }}/sync">
+                <button class="slim secondary" type="submit">Sync</button>
+              </form>
+              {# Next to the button it unblocks, because that is the only
+                 context it makes sense in: Sync refuses a dirty worktree,
+                 and nothing could resolve that refusal without a shell on
+                 the server. It stashes rather than destroys, so it stays a
+                 secondary and asks for no confirmation. #}
+              <form method="post" action="/tasks/{{ node.task.id }}/discard-changes">
+                <button class="slim secondary" type="submit">Discard changes</button>
+              </form>
+            {% endif %}
+            {% if effective_status in ('done', 'cancelled') %}
+              {# Off the tree, not deleted — see the archive page linked
+                 above. Only offered once a task is actually finished, so
+                 this is never how open work quietly disappears. #}
+              <form method="post" action="/tasks/{{ node.task.id }}/archive">
+                <button class="slim secondary" type="submit">Archive</button>
+              </form>
+            {% endif %}
+            <form method="post" action="/tasks/{{ node.task.id }}/delete">
+              <button class="slim danger" type="submit">Delete</button>
+            </form>
+          </div>
+        </div>
+      </li>

@@ -16,7 +16,7 @@ from typing import Never
 
 import pytest
 
-from workbench.config import run_unit_name
+from workbench.config.service import run_unit_name
 from workbench.runs import executors as executors_module
 from workbench.runs.executors import (
     DEFAULT_EXECUTOR,
@@ -55,6 +55,7 @@ def systemctl(
 def test_a_run_is_started_as_its_own_unit(
     systemctl: tuple[Sequence[Sequence[str]], Mapping[str, tuple[int, str]]],
 ) -> None:
+    """A run is started as its own unit."""
     calls, _ = systemctl
 
     result = SystemdUnitExecutor().start(42)
@@ -89,6 +90,8 @@ def test_a_refused_start_explains_itself(
 
 
 def test_no_systemd_at_all_is_a_refusal_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without systemd, starting a run is refused rather than crashing."""
+
     def missing(*_: object, **__: object) -> Never:
         raise FileNotFoundError("systemctl")
 
@@ -100,6 +103,7 @@ def test_no_systemd_at_all_is_a_refusal_not_a_crash(monkeypatch: pytest.MonkeyPa
 def test_cancelling_stops_the_unit(
     systemctl: tuple[Sequence[Sequence[str]], Mapping[str, tuple[int, str]]],
 ) -> None:
+    """Cancelling stops the unit."""
     calls, _ = systemctl
 
     assert SystemdUnitExecutor().cancel("workbench-run@3.service") is True
@@ -121,6 +125,7 @@ def test_a_unit_on_its_way_up_counts_as_running(
 def test_anything_else_counts_as_gone(
     systemctl: tuple[list[list[str]], dict[str, tuple[int, str]]], state: str
 ) -> None:
+    """Any state but running, starting or reloading counts as gone."""
     _, replies = systemctl
     replies["is-active"] = (3, state)
 
@@ -128,6 +133,8 @@ def test_anything_else_counts_as_gone(
 
 
 def test_a_wedged_systemctl_does_not_hang_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wedged `systemctl` does not hang the caller."""
+
     def times_out(*_: object, **__: object) -> Never:
         raise subprocess.TimeoutExpired("systemctl", 20)
 
@@ -186,6 +193,7 @@ def test_a_local_run_is_a_real_detached_process(
 
 
 def test_a_pid_that_is_gone_is_not_running() -> None:
+    """A pid that is gone is not running."""
     executor = LocalProcessExecutor()
     process = subprocess.Popen(["true"])
     process.wait()
@@ -194,6 +202,7 @@ def test_a_pid_that_is_gone_is_not_running() -> None:
 
 
 def test_our_own_process_is_running() -> None:
+    """Our own process is running."""
     assert LocalProcessExecutor().is_running(str(os.getpid())) is True
 
 
@@ -206,6 +215,7 @@ def test_a_handle_that_is_not_a_pid_is_handled(caplog: pytest.LogCaptureFixture)
 
 
 def test_cancelling_something_already_dead_reports_failure() -> None:
+    """Cancelling something already dead reports failure."""
     process = subprocess.Popen(["true"])
     process.wait()
 
@@ -216,6 +226,7 @@ def test_cancelling_something_already_dead_reports_failure() -> None:
 
 
 def test_each_executor_answers_to_its_stored_name() -> None:
+    """Each executor answers to its stored name."""
     assert get_executor(SYSTEMD_EXECUTOR).name == SYSTEMD_EXECUTOR
     assert get_executor(DEFAULT_EXECUTOR).name == DEFAULT_EXECUTOR
 
@@ -229,6 +240,7 @@ def test_a_name_this_machine_does_not_have_is_a_result(monkeypatch: pytest.Monke
 
 
 def test_no_name_means_what_this_machine_detected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Asking for no executor by name gives the one this machine detected."""
     monkeypatch.setenv("WORKBENCH_EXECUTOR", DEFAULT_EXECUTOR)
 
     assert get_executor().name == DEFAULT_EXECUTOR
@@ -241,4 +253,5 @@ def test_both_executors_satisfy_the_protocol() -> None:
 
 
 def test_available_executors_is_sorted() -> None:
+    """The executors are listed in order."""
     assert list(available_executors()) == sorted(available_executors())

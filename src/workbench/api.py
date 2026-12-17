@@ -23,16 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from workbench.database.db import get_db
-from workbench.database.models import (
-    Node,
-    Project,
-    Run,
-    RunOutcome,
-    RunPhase,
-    RunStatus,
-    Task,
-    TaskStatus,
-)
+from workbench.database.models import Node, Project, Run, Task
+from workbench.database.states import RunOutcome, RunPhase, RunStatus, TaskStatus
 from workbench.git.worktrees import local_checkout
 from workbench.nodes import Registration, register
 from workbench.runs.lifecycle import InvalidRunRequest, request_run
@@ -232,7 +224,18 @@ def _run_or_404(db: Session, run_id: int) -> Run:
 
 @router.get("/projects", response_model=list[ProjectSummary])
 def list_projects(db: DbSession) -> list[ProjectSummary]:
-    """Every project, with enough to pick one and see if it needs cloning."""
+    """Every project, with enough to pick one and see if it needs cloning.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+
+    Returns
+    -------
+    list[ProjectSummary]
+        The projects.
+    """
     projects = db.scalars(select(Project).order_by(Project.id)).all()
     return [
         ProjectSummary(
@@ -250,7 +253,20 @@ def list_projects(db: DbSession) -> list[ProjectSummary]:
 
 @router.get("/projects/{project_id}/tasks", response_model=list[TaskOut])
 def list_tasks(db: DbSession, project_id: int) -> list[TaskOut]:
-    """The project's tasks, as a tree of roots."""
+    """The project's tasks, as a tree of roots.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    project_id : int
+        The project.
+
+    Returns
+    -------
+    list[TaskOut]
+        The roots, each with its subtasks.
+    """
     project = _project_or_404(db, project_id)
     tasks = db.scalars(
         select(Task).where(Task.project_id == project.id).order_by(Task.position, Task.id)
@@ -264,6 +280,22 @@ def list_tasks(db: DbSession, project_id: int) -> list[TaskOut]:
     status_code=status.HTTP_201_CREATED,
 )
 def add_task(db: DbSession, project_id: int, incoming: TaskIn) -> TaskOut:
+    """Add a task to a project.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    project_id : int
+        The project.
+    incoming : TaskIn
+        What was posted.
+
+    Returns
+    -------
+    TaskOut
+        The task, with its subtasks.
+    """
     project = _project_or_404(db, project_id)
     created = create_task(
         db,
@@ -300,6 +332,20 @@ def add_subtask(db: DbSession, task_id: int, incoming: SubtaskIn) -> TaskOut:
     its own investigation — is exactly why this is reachable over HTTP at
     all rather than only from the approve route: it is called from inside a
     run, on the same machine, by the `workbench-outcome` skill.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    task_id : int
+        The task.
+    incoming : SubtaskIn
+        What was posted.
+
+    Returns
+    -------
+    TaskOut
+        The task, with its subtasks.
     """
     task = _task_or_404(db, task_id)
     created = create_subtask(
@@ -325,6 +371,22 @@ def add_subtask(db: DbSession, task_id: int, incoming: SubtaskIn) -> TaskOut:
 
 @router.patch("/tasks/{task_id}", response_model=TaskOut)
 def update_task(db: DbSession, task_id: int, patch: TaskPatch) -> TaskOut:
+    """Change a task's title, its body, its status or any of them together.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    task_id : int
+        The task.
+    patch : TaskPatch
+        What to change.
+
+    Returns
+    -------
+    TaskOut
+        The task, with its subtasks.
+    """
     task = _task_or_404(db, task_id)
 
     if patch.title is not None:
@@ -340,7 +402,15 @@ def update_task(db: DbSession, task_id: int, patch: TaskPatch) -> TaskOut:
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_task(db: DbSession, task_id: int) -> None:
-    """Delete a task and everything under it, worktrees included."""
+    """Delete a task and everything under it, worktrees included.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    task_id : int
+        The task.
+    """
     delete_task(db, _task_or_404(db, task_id))
 
 
@@ -363,6 +433,20 @@ def start_task_run(db: DbSession, task_id: int, incoming: RunStartIn) -> RunStar
     silent no-op: unlike the form, nothing here can fall back to a redirect
     with a notice on the next page, so the reason has to travel in the
     response itself.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    task_id : int
+        The task.
+    incoming : RunStartIn
+        What was posted.
+
+    Returns
+    -------
+    RunStartOut
+        The run that was started.
     """
     task = _task_or_404(db, task_id)
     result = request_run(db, task, incoming.phase, origin=incoming.origin, agent=incoming.agent)
@@ -385,7 +469,18 @@ def start_task_run(db: DbSession, task_id: int, incoming: RunStartIn) -> RunStar
 
 @router.get("/nodes", response_model=list[NodeOut])
 def list_nodes(db: DbSession) -> list[Node]:
-    """Every machine that has told this one it exists."""
+    """Every machine that has told this one it exists.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+
+    Returns
+    -------
+    list[Node]
+        The nodes.
+    """
     return list(db.execute(select(Node).order_by(Node.name)).scalars().all())
 
 
@@ -397,6 +492,18 @@ def register_node(db: DbSession, incoming: NodeIn) -> Node:
     fresh: an address that changed arrives on the next tick rather than the next
     time somebody remembers. `200` rather than `201` for the same reason — the
     common call is the tenth one, not the first.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    incoming : NodeIn
+        What was posted.
+
+    Returns
+    -------
+    Node
+        The node.
     """
     return register(
         db,
@@ -427,6 +534,15 @@ def report_run_outcome(db: DbSession, run_id: int, incoming: OutcomeIn) -> None:
     a question is a thing the agent reports about how the run went, recorded
     live so it survives the process, and `record()` turns it into a status the
     same way it turns the others into theirs.
+
+    Parameters
+    ----------
+    db : DbSession
+        The database session.
+    run_id : int
+        The run.
+    incoming : OutcomeIn
+        What was posted.
     """
     run = _run_or_404(db, run_id)
     if run.status is not RunStatus.RUNNING:

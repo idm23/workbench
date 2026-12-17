@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from workbench.config import github_token_setting
+from workbench.config.secrets import github_token_setting
 from workbench.jsontypes import JsonValue, json_str
 
 API_ROOT = "https://api.github.com"
@@ -43,6 +43,7 @@ class RepoRef:
 
     @property
     def url(self) -> str:
+        """The repository's page on GitHub."""
         return f"https://github.com/{self.owner}/{self.repo}"
 
     @property
@@ -57,6 +58,7 @@ class RepoRef:
 
     @property
     def slug(self) -> str:
+        """The repository as `owner/repo`."""
         return f"{self.owner}/{self.repo}"
 
 
@@ -111,6 +113,16 @@ def parse_repo_reference(raw: str) -> ParsedReference:
 
     Accepts a full HTTPS URL, an SSH remote, or bare `owner/repo` — the last
     because this is mostly typed on a phone, where less typing matters.
+
+    Parameters
+    ----------
+    raw : str
+        What was typed.
+
+    Returns
+    -------
+    ParsedReference
+        The repository, or why it could not be read.
     """
     text = raw.strip().removesuffix("/")
     text = text.removesuffix(".git")
@@ -138,6 +150,18 @@ def fetch_repo_metadata(ref: RepoRef, token: str | None = None) -> RepoLookup:
     two cannot be told apart without asking as someone. Without one it still
     works for public repositories, at 60 requests an hour, and rate limiting
     is reported as RepoLookupUnavailable and left to the caller to decide about.
+
+    Parameters
+    ----------
+    ref : RepoRef
+        The repository.
+    token : str | None, default None
+        The GitHub token.
+
+    Returns
+    -------
+    RepoLookup
+        The repository's details, or why they could not be had.
     """
     try:
         response = httpx.get(
@@ -298,6 +322,26 @@ def open_pull_request(
     repository's default. That is what sends work into `staging` on a project
     that promotes through it, and what makes a task branched from another
     task stack onto that one instead of jumping the queue to main.
+
+    Parameters
+    ----------
+    ref : RepoRef
+        The repository.
+    head : str
+        The task's branch.
+    base : str
+        The branch to merge into.
+    title : str
+        The pull request's title.
+    body : str
+        Its description.
+    token : str
+        The GitHub token.
+
+    Returns
+    -------
+    PullRequestResult
+        The pull request, or why it was not opened.
     """
     try:
         response = httpx.post(

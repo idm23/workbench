@@ -26,7 +26,8 @@ from sqlalchemy.orm import Session
 #: `config` rather than here, because the node that advertises the word and the
 #: head that matches on it must not be able to drift apart — this module is
 #: only one side of that wire.
-from workbench.config import CLIENT, CONTROL_PORT, GAMING, INFERENCE
+from workbench.config.machine import CLIENT, GAMING, INFERENCE
+from workbench.config.service import CONTROL_PORT
 from workbench.database.models import Node
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,18 @@ def register(db: Session, incoming: Registration) -> Node:
     the addresses offered. A node that changed networks must not keep a
     remembered route that no longer exists — that is precisely the case where
     the first probe would hang until it timed out, on every run.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    incoming : Registration
+        What was posted.
+
+    Returns
+    -------
+    Node
+        The node.
     """
     node = db.execute(select(Node).where(Node.name == incoming.name)).scalar_one_or_none()
     if node is None:
@@ -102,7 +115,18 @@ def register(db: Session, incoming: Registration) -> Node:
 
 
 def url_for(address: str) -> str:
-    """The endpoint on a node, from an address it advertised."""
+    """The endpoint on a node, from an address it advertised.
+
+    Parameters
+    ----------
+    address : str
+        The address.
+
+    Returns
+    -------
+    str
+        The endpoint.
+    """
     return f"http://{address}:{INFERENCE_PORT}{INFERENCE_PATH}"
 
 
@@ -117,7 +141,18 @@ def _answers(url: str) -> bool:
 
 def candidates(node: Node) -> list[str]:
     """Addresses to try, best first: the one that worked, then the rest in the
-    order the node offered them."""
+    order the node offered them.
+
+    Parameters
+    ----------
+    node : Node
+        The node.
+
+    Returns
+    -------
+    list[str]
+        The addresses, best first.
+    """
     ordered = [address for address in node.addresses if isinstance(address, str)]
     if node.last_good_address:
         ordered = [node.last_good_address] + [
@@ -133,6 +168,16 @@ def known_nodes(db: Session) -> list[Node]:
     that is asleep, and `last_seen_at` already says whether one is likely to
     be there. Whether a node answers *right now* is the doctor's question, and
     it costs a network round trip to ask.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+
+    Returns
+    -------
+    list[Node]
+        The nodes.
     """
     return list(db.execute(select(Node).order_by(Node.name)).scalars().all())
 
@@ -142,7 +187,7 @@ def inference_endpoint(db: Session) -> Endpoint | None:
 
     None is an ordinary answer, not a failure: a machine with no nodes serves
     its own inference or none at all, and the caller falls back to whatever
-    `config.inference_base_url()` says. That fallback is what keeps a
+    `config.inference.inference_base_url()` says. That fallback is what keeps a
     single-machine install working with no rows in this table at all.
 
     Probing costs one HTTP request in the common case, because the address that
@@ -153,6 +198,16 @@ def inference_endpoint(db: Session) -> Endpoint | None:
     *which* node — least loaded, biggest card, nearest — is a real question and
     wants real inputs, and inventing an answer now would be a policy nobody
     asked for sitting in the way of the one they eventually want.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+
+    Returns
+    -------
+    Endpoint | None
+        The node's endpoint, or `None`.
     """
     nodes = db.execute(select(Node).order_by(Node.name)).scalars().all()
     for node in nodes:
@@ -215,6 +270,18 @@ def play_on(db: Session, screen: Node) -> list[str]:
     one gaming node the difference is nothing. A Steam that could not be
     started is reported and the stream started anyway: a desktop on the
     television is more useful than a refusal.
+
+    Parameters
+    ----------
+    db : Session
+        The database session.
+    screen : Node
+        The client node.
+
+    Returns
+    -------
+    list[str]
+        What went wrong.
     """
     problems: list[str] = []
     for node in known_nodes(db):
@@ -228,7 +295,18 @@ def play_on(db: Session, screen: Node) -> list[str]:
 
 
 def stop_on(screen: Node) -> list[str]:
-    """Take the stream off a client node's screen. Steam is left running."""
+    """Take the stream off a client node's screen. Steam is left running.
+
+    Parameters
+    ----------
+    screen : Node
+        The client node.
+
+    Returns
+    -------
+    list[str]
+        What went wrong.
+    """
     problem = _press(screen, "stop")
     return [] if problem is None else [problem]
 
@@ -265,6 +343,16 @@ def streaming_states(nodes: Sequence[Node]) -> dict[int, bool | None]:
     which case the page offers both buttons rather than guessing. All screens
     are asked at once, so a page with several waits for the slowest rather than
     the sum.
+
+    Parameters
+    ----------
+    nodes : Sequence[Node]
+        The nodes.
+
+    Returns
+    -------
+    dict[int, bool | None]
+        Each screen's answer by node id, `None` where it could not be had.
     """
     asked = {node.id: candidates(node) for node in nodes if is_screen(node)}
     if not asked:
@@ -277,5 +365,16 @@ def streaming_states(nodes: Sequence[Node]) -> dict[int, bool | None]:
 
 
 def is_screen(node: Node) -> bool:
-    """Whether a node has a screen a stream can be put on."""
+    """Whether a node has a screen a stream can be put on.
+
+    Parameters
+    ----------
+    node : Node
+        The node.
+
+    Returns
+    -------
+    bool
+        Whether it has.
+    """
     return CLIENT in (node.capabilities or [])

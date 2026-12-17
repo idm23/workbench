@@ -33,14 +33,8 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from workbench.config import (
-    CLIENT_UNIT_NAME,
-    CONTROL_PORT,
-    gaming_user,
-    is_client_node,
-    is_gaming_node,
-    steam_up_unit_name,
-)
+from workbench.config.machine import gaming_user, is_client_node, is_gaming_node
+from workbench.config.service import CLIENT_UNIT_NAME, CONTROL_PORT, steam_up_unit_name
 from workbench.jsontypes import JsonObject, JsonValue
 from workbench.logs import configure_console_logging
 
@@ -72,7 +66,18 @@ def _systemctl(verb: str, unit: str) -> str | None:
 
 
 def plan(verb: str) -> list[tuple[str, str]]:
-    """The (systemctl verb, unit) pairs a verb means on this node, in order."""
+    """The (systemctl verb, unit) pairs a verb means on this node, in order.
+
+    Parameters
+    ----------
+    verb : str
+        The button's name.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        The pairs.
+    """
     steps: list[tuple[str, str]] = []
     if verb == "start" and is_gaming_node() and gaming_user():
         steps.append(("start", f"{steam_up_unit_name()}.service"))
@@ -82,7 +87,18 @@ def plan(verb: str) -> list[tuple[str, str]]:
 
 
 def press(verb: str) -> JsonObject:
-    """Carry out a verb. Every step is attempted; any failure is reported."""
+    """Carry out a verb. Every step is attempted; any failure is reported.
+
+    Parameters
+    ----------
+    verb : str
+        The button's name.
+
+    Returns
+    -------
+    JsonObject
+        Whether it worked, and what did not.
+    """
     done: list[str] = []
     failed: list[str] = []
     for action, unit in plan(verb):
@@ -128,12 +144,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self) -> None:
+        """Answer whether the stream is on this node's screen."""
         if self.path != "/stream":
             self._reply(HTTPStatus.NOT_FOUND, {"ok": False, "failed": [f"nothing at {self.path}"]})
             return
         self._reply(HTTPStatus.OK, {"ok": True, "streaming": streaming()})
 
     def do_POST(self) -> None:
+        """Carry out the button a request names, and say how it went."""
         prefix, _, verb = self.path.rpartition("/")
         if prefix != "/stream" or verb not in VERBS:
             self._reply(
@@ -150,11 +168,21 @@ class Handler(BaseHTTPRequestHandler):
         self._reply(HTTPStatus.OK if outcome["ok"] else HTTPStatus.BAD_GATEWAY, outcome)
 
     def log_message(self, format: str, *args: object) -> None:
+        """Send the server's own messages to the log.
+
+        Parameters
+        ----------
+        format : str
+            The message, with `%` placeholders.
+        *args : object
+            What fills them.
+        """
         # Into the journal through logging, rather than stderr's own format.
         logger.info("%s %s", self.address_string(), format % args)
 
 
 def main() -> None:
+    """Answer the head's buttons until stopped."""
     configure_console_logging()
     server = ThreadingHTTPServer(("0.0.0.0", CONTROL_PORT), Handler)
     logger.info("Answering the head's buttons on port %d.", CONTROL_PORT)

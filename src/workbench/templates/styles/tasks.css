@@ -1,0 +1,132 @@
+  /* Finished tasks are hidden until asked for — see project_detail.html. */
+  :root:not([data-finished="shown"]) #task-tree li.finished { display: none; }
+  :root:not([data-finished="shown"]) .when-finished-shown,
+  :root[data-finished="shown"] .when-finished-hidden { display: none; }
+  .tree-filter { display: flex; justify-content: flex-end; margin-bottom: var(--space-2); }
+  /* The row's "…" sits in the card's top-right corner, level with the title,
+     so it costs no height of its own. */
+  .task > .more { flex: 0 0 auto; min-height: 2rem; margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0; }
+
+  /* The Discuss dialog on a run's page — the one place this app opens a real
+     modal rather than a plain form. A native <dialog> rather than anything
+     hand-rolled: it gets focus-trapping, Escape-to-close, and a backdrop for
+     free, and needs only `showModal()`/`close()` to drive, in keeping with
+     the rest of the app's small, framework-free scripts. */
+  dialog {
+    width: min(28rem, 90vw);
+    padding: var(--space-5);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+    color: var(--fg);
+    box-shadow: 0 8px 24px var(--shadow-soft);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog form { border: none; padding: 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+  .dialog-actions button { width: auto; min-height: 2.3rem; padding: var(--space-2) var(--space-4); font-size: var(--text-xs); border-radius: var(--radius-sm); }
+  /* A run in flight gets a warm border rather than only the pip inside —
+     legible even to someone scanning the whole tree at a glance. */
+  .task.busy {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--rule));
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .task.busy .task-title { font-weight: 700; }
+
+  /* Collapses a parent's whole subtree — sized like `.tick` since it sits
+     right next to it, but a plain chevron rather than a filled control,
+     since it changes what is visible rather than the task itself. */
+  .twist {
+    appearance: none;
+    flex: 0 0 auto;
+    width: 1.5rem; height: 1.5rem;
+    margin-top: .05rem;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1.1rem;
+    line-height: 1;
+    padding: 0;
+    min-height: 0;
+    box-shadow: none;
+    transform: rotate(90deg);
+    transition: transform .15s ease, color .15s ease;
+  }
+  .twist:hover { color: var(--accent); }
+  .twist[aria-expanded="false"] { transform: rotate(0deg); }
+
+  /* A checkbox that posts a form. Sized as a tap target first: this is the
+     control used most often, and always from a phone. Circular rather than
+     square, so a filled one reads as a checkmark rather than a filled
+     square. */
+  .tick {
+    appearance: none;
+    flex: 0 0 auto;
+    width: 1.5rem; height: 1.5rem;
+    margin-top: .05rem;
+    border: 1.5px solid var(--rule);
+    border-radius: 999px;
+    background: var(--panel);
+    cursor: pointer;
+    font-size: var(--text-xs);
+    line-height: 1;
+    color: var(--fg);
+    padding: 0;
+    min-height: 0;
+    box-shadow: none;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .tick:hover { border-color: var(--accent); }
+  .tick.checked { background: var(--success); border-color: var(--success); color: var(--accent-fg); }
+
+  /* Filled, tinted badges rather than outlined ones. The dot inherits
+     `color` via `currentColor`, so a status only ever has to say its color
+     once and the dot and the text stay in sync automatically. */
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--text-2xs);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: .2rem var(--space-3);
+    color: var(--muted);
+    background: color-mix(in srgb, var(--muted) 14%, var(--panel));
+  }
+  .status.active, .status.live, .status.running {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  }
+  .status.blocked, .status.cancelled, .status.failed {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+  }
+  .status.done, .status.succeeded {
+    color: var(--success);
+    background: color-mix(in srgb, var(--success) 18%, var(--panel));
+  }
+  .status.review { color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, var(--panel)); }
+
+  /* A task an agent is working on. The dot carries the meaning at a glance
+     and the label carries it for anyone the colour does not reach. */
+  .pip {
+    flex: 0 0 auto;
+    width: .5rem;
+    height: .5rem;
+    border-radius: 999px;
+    background: currentColor;
+    display: inline-block;
+    vertical-align: middle;
+  }
+  .status.live .pip { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .3; }
+  }
+  /* Someone who has asked for less motion still gets the dot and the label. */
+  @media (prefers-reduced-motion: reduce) {
+    .status.live .pip { animation: none; }
+  }

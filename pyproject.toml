@@ -63,7 +63,7 @@ exclude = ["**/tests"]
 
 [tool.pytest.ini_options]
 # Two roots: the ones beside their code, and the ones with no single module to
-# sit next to. test_deploy and test_units cover behaviour that spans install,
+# sit next to. tests/deploy and tests/units cover behaviour that spans install,
 # config, and the unit templates together.
 testpaths = ["src/workbench", "tests"]
 # The repository root, so `scripts/` is importable and the suite behaves the
@@ -114,8 +114,8 @@ known-third-party = ["alembic"]
 [tool.ruff.lint.per-file-ignores]
 # Migrations are generated from Alembic's template, which emits a trailing
 # space after "Revises:" when there is no parent revision, and long revision
-# identifiers we do not control.
-"alembic/versions/*" = ["E501", "W291"]
+# identifiers we do not control. Generated code needs no docstrings either.
+"alembic/versions/*" = ["E501", "W291", "D"]
 
 [tool.pyright]
 include = ["src", "tests", "scripts"]

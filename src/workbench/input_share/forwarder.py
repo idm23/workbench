@@ -40,7 +40,9 @@ WHEEL_NOTCH = 120
 class LineSink(Protocol):
     """Where protocol lines go."""
 
-    def send(self, line: str) -> None: ...
+    def send(self, line: str) -> None:
+        """Send one line."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,15 @@ class Forwarder:
         self._sent_pointer: Pointer | None = None
 
     def key_down(self, keycode: int, time_ms: int) -> None:
+        """Press a key, unless this is the autorepeat of one already down.
+
+        Parameters
+        ----------
+        keycode : int
+            The key.
+        time_ms : int
+            The event's own clock, in milliseconds.
+        """
         released_at = self._pending_releases.pop(keycode, None)
         if released_at is not None:
             if 0 <= time_ms - released_at <= REPEAT_GAP_MS:
@@ -74,7 +85,15 @@ class Forwarder:
         self._sink.send(f"k {keycode} 1")
 
     def key_up(self, keycode: int, time_ms: int) -> None:
-        """Note a release; it is sent by `flush_releases` unless a repeat cancels it."""
+        """Note a release; it is sent by `flush_releases` unless a repeat cancels it.
+
+        Parameters
+        ----------
+        keycode : int
+            The key.
+        time_ms : int
+            The event's own clock, in milliseconds.
+        """
         if keycode in self._keys:
             self._pending_releases[keycode] = time_ms
 
@@ -85,6 +104,15 @@ class Forwarder:
             self._release_key(keycode)
 
     def button(self, button: int, pressed: bool) -> None:
+        """Press or release a mouse button, once for each change.
+
+        Parameters
+        ----------
+        button : int
+            The mouse button.
+        pressed : bool
+            Whether it went down rather than up.
+        """
         if pressed:
             if button in self._buttons:
                 return
@@ -96,7 +124,15 @@ class Forwarder:
         self._sink.send(f"b {button} {int(pressed)}")
 
     def wheel(self, delta: int, horizontal: bool) -> None:
-        """One click of the matching wheel button per notch scrolled."""
+        """One click of the matching wheel button per notch scrolled.
+
+        Parameters
+        ----------
+        delta : int
+            How far it turned, as Tk reports it.
+        horizontal : bool
+            Whether it turned sideways.
+        """
         if delta == 0:
             return
         if horizontal:
@@ -108,7 +144,15 @@ class Forwarder:
             self._sink.send(f"b {button} 0")
 
     def move(self, fx: float, fy: float) -> None:
-        """Note where the pointer is; sent by `flush_motion`, newest only."""
+        """Note where the pointer is; sent by `flush_motion`, newest only.
+
+        Parameters
+        ----------
+        fx : float
+            How far across the window, from 0 to 1.
+        fy : float
+            How far down the window, from 0 to 1.
+        """
         self._pointer = Pointer(min(max(fx, 0.0), 1.0), min(max(fy, 0.0), 1.0))
 
     def flush_motion(self) -> None:

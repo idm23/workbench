@@ -21,8 +21,8 @@ from pathlib import Path
 
 import pytest
 
-from workbench import install
-from workbench.config import deployment_root
+from workbench.config.service import deployment_root
+from workbench.setup import relocation, system
 
 
 @pytest.fixture
@@ -49,8 +49,9 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (source / "data" / "worktrees" / "task-18").mkdir(parents=True)
     (source / "data" / "worktrees" / "task-18" / "file.txt").write_text("disposable\n")
 
-    monkeypatch.setattr("workbench.install.repo_root", lambda: source)
-    monkeypatch.setattr("workbench.config.repo_root", lambda: source)
+    monkeypatch.setattr("workbench.setup.system.repo_root", lambda: source)
+    monkeypatch.setattr("workbench.setup.relocation.repo_root", lambda: source)
+    monkeypatch.setattr("workbench.config.paths.repo_root", lambda: source)
     return source
 
 
@@ -70,13 +71,15 @@ def a_database(path: Path, *, rows: Sequence[str] = ("alpha",)) -> sqlite3.Conne
 
 
 def test_a_checkout_somewhere_else_needs_relocating(checkout: Path) -> None:
-    assert install.needs_relocation()
+    """A checkout outside the deployment's directory needs relocating."""
+    assert relocation.needs_relocation()
 
 
 def test_the_deployment_itself_does_not(monkeypatch: pytest.MonkeyPatch, checkout: Path) -> None:
+    """The deployment's own checkout does not need relocating."""
     monkeypatch.setenv("WORKBENCH_DEPLOYMENT_ROOT", str(checkout))
 
-    assert not install.needs_relocation()
+    assert not relocation.needs_relocation()
     assert deployment_root() == checkout
 
 
@@ -96,6 +99,7 @@ def test_the_virtualenv_does_not_travel(
 def test_caches_do_not_travel(
     checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: pwd.struct_passwd
 ) -> None:
+    """Relocating leaves caches behind."""
     target = _relocate_into(tmp_path / "srv", checkout, monkeypatch, account)
 
     assert not (target / "src" / "workbench" / "__pycache__").exists()
@@ -147,7 +151,7 @@ def test_a_database_is_copied_through_the_backup_api(tmp_path: Path) -> None:
     source = tmp_path / "live.db"
     connection = a_database(source, rows=("alpha", "beta"))  # deliberately left open, in WAL mode
 
-    install.copy_database(source, tmp_path / "copy.db")
+    relocation.copy_database(source, tmp_path / "copy.db")
 
     copied = sqlite3.connect(tmp_path / "copy.db")
     assert copied.execute("SELECT count(*) FROM tasks").fetchone()[0] == 2
@@ -158,6 +162,7 @@ def test_a_database_is_copied_through_the_backup_api(tmp_path: Path) -> None:
 def test_the_database_travels_with_its_rows(
     checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: pwd.struct_passwd
 ) -> None:
+    """Relocating brings the database and its rows."""
     a_database(checkout / "data" / "workbench.db", rows=("alpha", "beta", "gamma")).close()
 
     target = _relocate_into(tmp_path / "srv", checkout, monkeypatch, account)
@@ -170,6 +175,7 @@ def test_the_database_travels_with_its_rows(
 def test_the_write_ahead_log_is_not_copied_as_a_file(
     checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: pwd.struct_passwd
 ) -> None:
+    """The write-ahead log is not copied as a file."""
     connection = a_database(checkout / "data" / "workbench.db")
 
     target = _relocate_into(tmp_path / "srv", checkout, monkeypatch, account)
@@ -243,6 +249,6 @@ def _relocate_into(
 ) -> Path:
     """Run a relocation without needing root to chown or systemd to stop."""
     monkeypatch.setenv("WORKBENCH_DEPLOYMENT_ROOT", str(target))
-    monkeypatch.setattr(install, "_chown_tree", lambda *_args: None)
-    monkeypatch.setattr(install, "systemd_is_running", lambda: False)
-    return install.relocate(account)
+    monkeypatch.setattr(relocation, "_chown_tree", lambda *_args: None)
+    monkeypatch.setattr(system, "systemd_is_running", lambda: False)
+    return relocation.relocate(account)
